@@ -1,0 +1,283 @@
+import { BOTH_PRESENT_READ_NOTICE } from "../domain/data-directory.ts";
+import {
+  type IssueRow,
+  searchHaystack,
+  statusToken,
+  visibleLabels,
+} from "../application/issues.ts";
+import type { OverviewModel } from "../application/overview.ts";
+
+/** Escape every record-derived value before it reaches the page (criterion 12). */
+export function escapeHtml(value: string): string {
+  const replacements: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  };
+  return value.replace(/[&<>"']/g, (char) => replacements[char] ?? char);
+}
+
+const visibleLimit = 100;
+const moreStep = 200;
+
+function renderTiles(overview: OverviewModel): string {
+  const { counts, criteria } = overview;
+  const percent =
+    criteria.total === 0
+      ? 0
+      : Math.round((criteria.done / criteria.total) * 100);
+  return `<dl class="tiles">
+  <div><dt>Open</dt><dd>${counts.open}</dd></div>
+  <div><dt>In Progress</dt><dd>${counts.inProgress}</dd></div>
+  <div><dt>To Do</dt><dd>${counts.toDo}</dd></div>
+  <div><dt>Done</dt><dd>${counts.done}</dd></div>
+  <div><dt>Other</dt><dd>${counts.other}</dd></div>
+  <div><dt>Total</dt><dd>${counts.total}</dd></div>
+</dl>
+<div class="progress" role="img" aria-label="${criteria.done} of ${criteria.total} acceptance criteria met">
+  <div class="bar"><span style="width:${percent}%"></span></div>
+  <p>${criteria.done} / ${criteria.total} acceptance criteria met</p>
+</div>`;
+}
+
+function renderRecent(overview: OverviewModel): string {
+  if (overview.recent.length === 0) {
+    return `<p class="empty">No task records.</p>`;
+  }
+  const rows = overview.recent
+    .map(
+      (record) => `<tr>
+  <td>${escapeHtml(record.updatedAt?.slice(0, 10) ?? "—")}</td>
+  <td><code>${escapeHtml(record.id)}</code></td>
+  <td>${escapeHtml(record.title)}</td>
+  <td>${escapeHtml(record.status)}</td>
+</tr>`,
+    )
+    .join("\n");
+  return `<table class="recent">
+  <thead><tr><th>Updated</th><th>ID</th><th>Title</th><th>Status</th></tr></thead>
+  <tbody>
+${rows}
+  </tbody>
+</table>`;
+}
+
+function renderLabels(overview: OverviewModel): string {
+  if (overview.labels.length === 0) {
+    return `<p class="empty">No labels.</p>`;
+  }
+  const items = overview.labels
+    .map(
+      (entry) =>
+        `<li><span class="chip">${escapeHtml(entry.label)}</span><span class="count">${entry.count}</span></li>`,
+    )
+    .join("\n");
+  return `<ul class="labels">\n${items}\n</ul>`;
+}
+
+function renderIssueRow(row: IssueRow, index: number): string {
+  const chips = visibleLabels(row)
+    .map((label) => `<span class="chip">${escapeHtml(label)}</span>`)
+    .join(" ");
+  const security = row.security ? `<span class="pill sec">security</span>` : "";
+  const labels = [chips, security].filter((part) => part !== "").join(" ");
+  return `<tr data-search="${escapeHtml(searchHaystack(row))}" data-status="${statusToken(
+    row.status,
+  )}" data-terminal="${row.terminal}" data-security="${row.security}" data-index="${index}"${
+    index >= visibleLimit ? " hidden" : ""
+  }>
+  <td><code>${escapeHtml(row.id)}</code></td>
+  <td>${escapeHtml(row.title)}</td>
+  <td>${escapeHtml(row.status)}</td>
+  <td>${labels}</td>
+  <td class="num">${row.criteria.done}/${row.criteria.total}</td>
+  <td>${escapeHtml(row.updatedDate ?? "—")}</td>
+  <td>${escapeHtml(row.location)}</td>
+</tr>`;
+}
+
+function renderIssues(issues: readonly IssueRow[]): string {
+  if (issues.length === 0) {
+    return `<p class="empty">No task records.</p>`;
+  }
+  const rows = issues.map(renderIssueRow).join("\n");
+  const initialShown = Math.min(issues.length, visibleLimit);
+  return `<div class="controls">
+  <input id="q" type="search" placeholder="Search id, title or label" aria-label="Search">
+  <select id="status" aria-label="Status filter">
+    <option value="open" selected>Open</option>
+    <option value="To Do">To Do</option>
+    <option value="In Progress">In Progress</option>
+    <option value="Done">Done</option>
+    <option value="all">All</option>
+  </select>
+  <label class="check"><input id="sec" type="checkbox"> Security only</label>
+  <span id="count" class="count" aria-live="polite">${initialShown} of ${issues.length}</span>
+</div>
+<table id="issues-table">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Labels</th><th>Criteria</th><th>Updated</th><th>Location</th></tr></thead>
+  <tbody>
+${rows}
+  </tbody>
+</table>
+<div class="more"><button id="more" type="button" hidden>Show ${moreStep} more</button></div>`;
+}
+
+// The client script is plain single-quoted JS: no template literals, so it can
+// sit inside this module's own template string without interpolation.
+const clientScript = `
+(function () {
+  var views = {
+    overview: document.getElementById('view-overview'),
+    issues: document.getElementById('view-issues')
+  };
+  var navButtons = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
+  function show(name) {
+    Object.keys(views).forEach(function (key) {
+      views[key].hidden = key !== name;
+    });
+    navButtons.forEach(function (button) {
+      button.setAttribute('aria-selected', String(button.dataset.view === name));
+    });
+  }
+  navButtons.forEach(function (button) {
+    button.addEventListener('click', function () { show(button.dataset.view); });
+  });
+  show('overview');
+
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#issues-table tbody tr[data-search]'));
+  if (rows.length === 0) return;
+  var q = document.getElementById('q');
+  var status = document.getElementById('status');
+  var sec = document.getElementById('sec');
+  var more = document.getElementById('more');
+  var count = document.getElementById('count');
+  var PAGE = ${visibleLimit};
+  var STEP = ${moreStep};
+  var limit = PAGE;
+
+  function statusOk(row, value) {
+    if (value === 'all') return true;
+    if (value === 'open') return row.dataset.terminal !== 'true';
+    if (value === 'To Do') return row.dataset.status === 'todo';
+    if (value === 'In Progress') return row.dataset.status === 'inprogress';
+    if (value === 'Done') return row.dataset.status === 'done';
+    return true;
+  }
+
+  function apply() {
+    var term = (q.value || '').trim().toLowerCase();
+    var matched = 0;
+    var shown = 0;
+    rows.forEach(function (row) {
+      var ok = (!term || row.dataset.search.indexOf(term) !== -1) &&
+        statusOk(row, status.value) &&
+        (!sec.checked || row.dataset.security === 'true');
+      if (!ok) { row.hidden = true; return; }
+      matched += 1;
+      if (shown < limit) { row.hidden = false; shown += 1; }
+      else { row.hidden = true; }
+    });
+    more.hidden = matched <= limit;
+    count.textContent = matched === 0 ? 'No matches' : shown + ' of ' + matched;
+  }
+
+  q.addEventListener('input', apply);
+  status.addEventListener('change', apply);
+  sec.addEventListener('change', apply);
+  more.addEventListener('click', function () { limit += STEP; apply(); });
+  apply();
+})();
+`;
+
+export interface PageInput {
+  readonly overview: OverviewModel;
+  readonly issues: readonly IssueRow[];
+}
+
+/** One self-contained read-only page with the Overview and Issues tabs. */
+export function renderPage(input: PageInput): string {
+  const { overview, issues } = input;
+  const repository = escapeHtml(overview.repository);
+  const banner = overview.conflict
+    ? `<div class="banner" role="status">${escapeHtml(BOTH_PRESENT_READ_NOTICE)}</div>`
+    : "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opum Tracker — ${repository}</title>
+<style>
+:root { color-scheme: light dark; --line: #d9d9d9; --muted: #6b6b6b; --accent: #2f6f4f; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+header { padding: 20px 24px 0; border-bottom: 1px solid var(--line); }
+.brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+header h1 { margin: 4px 0 2px; font-size: 24px; }
+.muted { color: var(--muted); margin: 0 0 12px; }
+nav { display: flex; gap: 4px; }
+nav button { border: 0; background: none; padding: 10px 14px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
+nav button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+main { padding: 20px 24px 48px; max-width: 1200px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+.banner { border: 1px solid #c9a227; background: #fff8dc; color: #4a3a00; padding: 10px 12px; border-radius: 6px; margin-bottom: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.tiles div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.tiles dt { font-size: 12px; color: var(--muted); }
+.tiles dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; }
+.progress .bar { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; }
+.progress .bar span { display: block; height: 100%; background: var(--accent); }
+.progress p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+td.num { font-variant-numeric: tabular-nums; }
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
+.pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.pill.sec { background: #fbe3d6; color: #7a2e00; }
+.count { color: var(--muted); font-size: 13px; margin-left: 6px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.controls input[type="search"] { flex: 1 1 240px; padding: 6px 8px; font: inherit; }
+.controls select { padding: 6px 8px; font: inherit; }
+.check { font-size: 14px; }
+.labels { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.labels li { display: flex; align-items: center; }
+.empty { color: var(--muted); }
+.more { margin-top: 12px; }
+button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Opum Tracker</div>
+  <h1>${repository}</h1>
+  <p class="muted">${escapeHtml(overview.dataDirectory)} · ${escapeHtml(overview.kind)}</p>
+  <nav>
+    <button type="button" data-view="overview" aria-selected="true">Overview</button>
+    <button type="button" data-view="issues" aria-selected="false">Issues</button>
+  </nav>
+</header>
+<main>
+  <section id="view-overview" class="view">
+    ${banner}
+    <h2>Tasks</h2>
+    ${renderTiles(overview)}
+    <h2>Recent activity</h2>
+    ${renderRecent(overview)}
+    <h2>Labels</h2>
+    ${renderLabels(overview)}
+  </section>
+  <section id="view-issues" class="view" hidden>
+    <h2>Issues</h2>
+    ${renderIssues(issues)}
+  </section>
+</main>
+<script>${clientScript}</script>
+</body>
+</html>
+`;
+}
