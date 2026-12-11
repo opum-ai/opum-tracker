@@ -230,8 +230,38 @@ test("a duplicate id within one location fails closed too (B2)", async () => {
     await loadTracker(root);
     throw new Error("expected loadTracker to reject");
   } catch (error) {
+    expect(error).toBeInstanceOf(DuplicateTaskIdError);
     const failure = error as DuplicateTaskIdError;
     expect(failure.duplicates[0]?.id).toBe("OTRK-311");
+    expect([...(failure.duplicates[0]?.files ?? [])].sort()).toEqual(
+      [first, second].sort(),
+    );
+  }
+});
+
+test("a duplicate id in archive/tasks fails closed too (B2)", async () => {
+  const root = await emptyRoot();
+  const first = await writeRecord(
+    root,
+    ".quest",
+    "tasks",
+    "OTRK-312.json",
+    "OTRK-312",
+  );
+  const second = await writeRecord(
+    root,
+    ".quest",
+    "archive/tasks",
+    "OTRK-312.json",
+    "OTRK-312",
+  );
+  try {
+    await loadTracker(root);
+    throw new Error("expected loadTracker to reject");
+  } catch (error) {
+    expect(error).toBeInstanceOf(DuplicateTaskIdError);
+    const failure = error as DuplicateTaskIdError;
+    expect(failure.duplicates[0]?.id).toBe("OTRK-312");
     expect([...(failure.duplicates[0]?.files ?? [])].sort()).toEqual(
       [first, second].sort(),
     );

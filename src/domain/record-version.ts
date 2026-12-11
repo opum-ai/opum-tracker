@@ -12,9 +12,10 @@
  * `KNOWN_RECORD_SCHEMA_URIS` is EMPTY today because no record schema URI is
  * published. Any `$schema` carrying a version token (`v2` anywhere: a path
  * segment, `.v2.`, `-v2`, `_v2`, with or without a fragment) fails closed
- * unless the URI is exactly on the known list. A `$schema` with no version
- * token, or no `$schema` at all, reads as v1. The known list is a parameter of
- * the seam so a test can inject one known URI and prove the accept half.
+ * unless the URI is exactly on the known list. There is no v1 exemption. A
+ * `$schema` with no version token, or no `$schema` at all, reads as v1. The
+ * known list is a parameter of the seam so a test can inject one known URI and
+ * prove the accept half.
  */
 export const KNOWN_RECORD_SCHEMA_VERSION = 1;
 export const KNOWN_RECORD_SCHEMA_URIS: readonly string[] = [];
@@ -74,9 +75,11 @@ export function checkRecordVersion(
   }
   if (knownSchemaUris.includes(uri)) return;
 
-  const match = VERSION_TOKEN.exec(uri);
-  if (match === null) return; // no version token: contract v1
-  if (Number(match[1]) !== KNOWN_RECORD_SCHEMA_VERSION) {
+  // Any version token anywhere in the URI fails closed unless the exact URI is
+  // on the known list. There is no v1 exemption: the list is empty today, so
+  // every versioned URI is unknown. `.test` (not `.exec`) finds a token
+  // anywhere, so `/v1/task-v2.json` cannot read as v1.
+  if (VERSION_TOKEN.test(uri)) {
     throw new UnknownRecordVersionError(JSON.stringify(uri), "$schema");
   }
 }

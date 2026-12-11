@@ -44,6 +44,10 @@ test("any unknown version token in $schema fails closed (B3)", () => {
     "https://example.test/task_v2.json",
     "https://example.test/task-v2.json#frag",
     "https://example.test/task.json?v2",
+    "https://example.test/v1/task-v2.json",
+    "https://example.test/task.v01.json",
+    "https://example.test/task-v10.json",
+    "https://example.test/TASK-V2.JSON",
   ];
   for (const uri of uris) {
     expect(() => checkRecordVersion({ $schema: uri })).toThrow(
@@ -52,13 +56,15 @@ test("any unknown version token in $schema fails closed (B3)", () => {
   }
 });
 
-test("a $schema with no version token, or carrying v1, reads as v1", () => {
+test("a $schema with no version token reads as v1, but a v1 token does not", () => {
   expect(() =>
     checkRecordVersion({ $schema: "http://json-schema.org/draft-07/schema#" }),
   ).not.toThrow();
+  // No v1 exemption: the known-URI list is empty, so any versioned URI fails
+  // closed, including one carrying v1.
   expect(() =>
     checkRecordVersion({ $schema: "https://example.test/task-v1.json" }),
-  ).not.toThrow();
+  ).toThrow(UnknownRecordVersionError);
 });
 
 test("a non-string $schema fails closed in the seam (N1)", () => {
