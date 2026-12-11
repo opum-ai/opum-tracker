@@ -33,8 +33,11 @@ interface TagRow {
 }
 
 const FIELD_SEPARATOR = "\t";
+// An annotated tag's `%(objectname)` is the tag OBJECT, not the commit it
+// points at, so the dereferenced `%(*objectname:short)` is the tagged commit
+// and is empty for a lightweight tag (AC1: the tagged commit's short SHA).
 const TAG_FORMAT =
-  "%(refname:short)\t%(objectname:short)\t%(creatordate:iso8601-strict)";
+  "%(refname:short)\t%(objectname:short)\t%(*objectname:short)\t%(creatordate:iso8601-strict)";
 
 /** The newest tag by creation date, or null (no tags, no git, or not a repo). */
 function newestTag(root: string): TagRow | null {
@@ -62,8 +65,14 @@ function newestTag(root: string): TagRow | null {
   if (exitCode !== 0) return null;
   const line = stdout.split("\n").find((entry) => entry.trim() !== "");
   if (line === undefined) return null;
-  const [name, commit, at] = line.split(FIELD_SEPARATOR);
-  if (name === undefined || name === "" || commit === undefined) return null;
+  const [name, taggedObject, taggedCommit, at] = line.split(FIELD_SEPARATOR);
+  if (name === undefined || name === "" || taggedObject === undefined) {
+    return null;
+  }
+  const commit =
+    taggedCommit === undefined || taggedCommit === ""
+      ? taggedObject
+      : taggedCommit;
   return { name, commit, at: at ?? "" };
 }
 
