@@ -56,15 +56,39 @@ test("no tag is the valid empty state", async () => {
   expect(release.packageVersion).toBe("0.1.0");
 });
 
+function revParse(dir: string, ref: string): string {
+  const result = Bun.spawnSync(
+    ["git", "-C", dir, "rev-parse", "--short", ref],
+    {
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  if (result.exitCode !== 0) {
+    throw new Error(`git rev-parse ${ref} failed`);
+  }
+  return result.stdout.toString().trim();
+}
+
 test("one tag defines the release, with its commit and date", async () => {
   const dir = await newRepo();
   tag(dir, "v0.1.0", "2026-12-01T00:00:00Z");
   const release = await readCurrentRelease(dir);
   expect(release.tag).toBe("v0.1.0");
   expect(release.tagVersion).toBe("0.1.0");
-  expect(release.commit).toMatch(/^[0-9a-f]{7,}$/);
+  // AC1: the TAGGED COMMIT's short SHA, not the annotated tag object's.
+  expect(release.commit).toBe(revParse(dir, "HEAD"));
+  expect(release.commit).not.toBe(revParse(dir, "refs/tags/v0.1.0"));
   expect(release.taggedAt).toContain("2026-12-01");
   expect(release.candidate).toBeNull();
+});
+
+test("a lightweight tag reports the commit too", async () => {
+  const dir = await newRepo();
+  git(dir, ["tag", "v0.1.0"]);
+  const release = await readCurrentRelease(dir);
+  expect(release.tag).toBe("v0.1.0");
+  expect(release.commit).toBe(revParse(dir, "HEAD"));
 });
 
 test("several tags: the newest by creation date wins, not the highest semver", async () => {
