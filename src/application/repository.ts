@@ -14,7 +14,10 @@ export async function readRepositoryName(
     const toml = await readFile(join(root, dataDirectory, "workspace.toml"), {
       encoding: "utf8",
     });
-    const match = /^\s*name\s*=\s*"((?:[^"\\]|\\.)*)"/m.exec(toml);
+    // N6: `name` is a top-level key; a `name` inside a [table] is not this one.
+    const tableStart = toml.search(/^\s*\[/m);
+    const preamble = tableStart === -1 ? toml : toml.slice(0, tableStart);
+    const match = /^\s*name\s*=\s*"((?:[^"\\]|\\.)*)"/m.exec(preamble);
     const name = match?.[1];
     if (name !== undefined && name !== "") return name;
   } catch (error) {

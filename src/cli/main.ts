@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+
 import { buildIssueRows } from "../application/issues.ts";
 import type { LoadedTracker } from "../application/load-tracker.ts";
 import { loadTracker } from "../application/load-tracker.ts";
@@ -20,6 +22,7 @@ export interface CliDeps {
   readonly load?: typeof loadTracker;
   readonly start?: (options: ServerOptions) => Server;
   readonly repositoryName?: typeof readRepositoryName;
+  readonly rootIsDirectory?: (path: string) => Promise<boolean>;
 }
 
 export const usage = `opum tracker ${VERSION}
@@ -32,11 +35,12 @@ Usage:
   opum-tracker                 serve the page for the current repository
   opum-tracker --json          print the Overview and Issues models as JSON
   opum-tracker --root <path>   read another repository
-  opum-tracker --port <n>      bind a port (default: an OS-chosen free port)
+  opum-tracker --port <n>      bind a port (0 = an OS-chosen free port)
   opum-tracker --help          show this help
   opum-tracker --version       print the version
 
-The server binds 127.0.0.1 and answers GET / only; there is no write path.`;
+The server binds 127.0.0.1 and answers GET / only, for Host 127.0.0.1:<port> or
+localhost:<port>; there is no write path.`;
 
 class UsageError extends Error {}
 
@@ -64,20 +68,20 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
     if (arg === "--root") {
       const value = argv[index + 1];
-      if (value === undefined) throw new UsageError("--root needs a value");
+      if (value === undefined || value.startsWith("-")) {
+        throw new UsageError("--root needs a directory value");
+      }
       root = value;
       index += 1;
       continue;
     }
     if (arg === "--port") {
       const value = argv[index + 1];
+      if (value === undefined || !/^\d+$/.test(value)) {
+        throw new UsageError("--port needs an integer between 0 and 65535");
+      }
       const parsed = Number(value);
-      if (
-        value === undefined ||
-        !Number.isInteger(parsed) ||
-        parsed < 0 ||
-        parsed > 65535
-      ) {
+      if (parsed < 0 || parsed > 65535) {
         throw new UsageError("--port needs an integer between 0 and 65535");
       }
       port = parsed;
@@ -128,13 +132,33 @@ export async function main(
   const root = parsed.root ?? deps.cwd ?? process.cwd();
   const load = deps.load ?? loadTracker;
 
+  const rootIsDirectory =
+    deps.rootIsDirectory ??
+    (async (path: string) => {
+      try {
+        return (await stat(path)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+  if (!(await rootIsDirectory(root))) {
+    io.err(`opum-tracker: ${root} is not a directory`);
+    return 1;
+  }
+
   let loaded: LoadedTracker;
   try {
     loaded = await load(root, { warn: (line) => io.err(line) });
   } catch (error) {
-    io.err(formatLoadError(error));
-    io.err("Opum Tracker did not render: a task record failed to validate.");
+    const name = error instanceof Error ? error.name : "Error";
+    io.err(`opum-tracker: ${name}: ${formatLoadError(error)}`);
     return 1;
+  }
+
+  if (loaded.kind === "none") {
+    io.err(
+      `opum-tracker: no Opum Tasks data directory in ${root} (.opum/tasks/ or .quest/); the page has no records.`,
+    );
   }
 
   const repository = await (deps.repositoryName ?? readRepositoryName)(
@@ -160,11 +184,18 @@ export async function main(
   }
 
   const start = deps.start ?? startServer;
-  const server = start({
-    loaded,
-    repository,
-    ...(parsed.port === undefined ? {} : { port: parsed.port }),
-  });
+  let server: Server;
+  try {
+    server = start({
+      loaded,
+      repository,
+      ...(parsed.port === undefined ? {} : { port: parsed.port }),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    io.err(`opum-tracker: could not start the server on 127.0.0.1: ${message}`);
+    return 1;
+  }
   io.out(`Opum Tracker for ${repository}`);
   io.out(`Serving ${server.url.toString()}`);
   io.out("Press Ctrl+C to stop.");

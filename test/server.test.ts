@@ -1,39 +1,103 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
-import { createHandler } from "../src/server/serve.ts";
+import { clientScript, inlineScriptHash } from "../src/server/render.ts";
+import { createHandler, startServer } from "../src/server/serve.ts";
 import { record } from "./helpers/records.ts";
 
-function handler(records: readonly LoadedRecord[]) {
-  return createHandler(
-    {
-      root: "/repo",
-      kind: "legacy",
-      dataDirectory: ".quest",
-      records,
-    },
-    "opum-tracker",
-  );
+function loaded(records: readonly LoadedRecord[]) {
+  return {
+    root: "/repo",
+    kind: "legacy" as const,
+    dataDirectory: ".quest",
+    records,
+  };
 }
 
-test("GET / serves the page", async () => {
-  const response = handler([record({ id: "OTRK-1" })])(
-    new Request("http://127.0.0.1/"),
-  );
+function handler(records: readonly LoadedRecord[], port = 1234) {
+  return createHandler(loaded(records), "opum-tracker", port);
+}
+
+function request(
+  port = 1234,
+  host: string | null = `127.0.0.1:${port}`,
+  path = "/",
+  method = "GET",
+): Request {
+  const headers = new Headers();
+  if (host !== null) headers.set("host", host);
+  return new Request(`http://127.0.0.1:${port}${path}`, { method, headers });
+}
+
+test("GET / with the exact Host serves the page", async () => {
+  const response = handler([record({ id: "OTRK-1" })])(request());
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/html");
+  expect(await response.text()).toContain("OTRK-1");
+});
+
+test("the page carries nosniff and a CSP whose hash matches the served script", async () => {
+  const response = handler([])(request());
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  const csp = response.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("style-src 'unsafe-inline'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  const declared = /script-src 'sha256-([^']+)'/.exec(csp)?.[1];
+  expect(declared).toBe(inlineScriptHash());
   const body = await response.text();
-  expect(body).toContain("OTRK-1");
+  const served = /<script>([\s\S]*)<\/script>/.exec(body)?.[1] ?? "";
+  expect(served).toBe(clientScript);
+  const servedHash = createHash("sha256")
+    .update(served, "utf8")
+    .digest("base64");
+  expect(declared).toBe(servedHash);
+});
+
+test("a foreign Host is rejected (DNS rebinding)", () => {
+  for (const host of [
+    "evil.example:1234",
+    "v2.example.com:1234",
+    "127.0.0.1:9999",
+    "localhost:9999",
+    "[::1]:1234",
+  ]) {
+    expect(handler([])(request(1234, host)).status).toBe(421);
+  }
+});
+
+test("a missing Host is rejected", () => {
+  expect(handler([])(request(1234, null)).status).toBe(421);
+});
+
+test("localhost on the bound port is accepted", () => {
+  expect(handler([])(request(1234, "localhost:1234")).status).toBe(200);
 });
 
 test("GET on any other path is 404", () => {
-  const response = handler([])(new Request("http://127.0.0.1/nope"));
-  expect(response.status).toBe(404);
+  expect(handler([])(request(1234, undefined, "/nope")).status).toBe(404);
 });
 
 test("every non-GET method is 404: there is no write path", () => {
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-    const response = handler([])(new Request("http://127.0.0.1/", { method }));
-    expect(response.status).toBe(404);
+    expect(handler([])(request(1234, undefined, "/", method)).status).toBe(404);
+  }
+});
+
+test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
+  const server = startServer({
+    loaded: loaded([]),
+    repository: "opum-tracker",
+    port: 0,
+  });
+  try {
+    expect(server.url.hostname).toBe("127.0.0.1");
+    expect(server.port).toBeGreaterThan(0);
+    expect(server.url.port).toBe(String(server.port));
+    const response = await fetch(`http://127.0.0.1:${server.port}/`);
+    expect(response.status).toBe(200);
+  } finally {
+    server.stop(true);
   }
 });

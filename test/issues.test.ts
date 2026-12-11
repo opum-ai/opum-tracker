@@ -87,6 +87,15 @@ test("search is case-insensitive over id, title and labels", () => {
   expect(searchHaystack(row)).toContain("otrk-17");
 });
 
+test("search does not match across field boundaries ('1 fix')", () => {
+  const [row] = buildIssueRows([
+    record({ id: "OTRK-1", title: "Fix the bug" }),
+  ]);
+  if (row === undefined) throw new Error("row missing");
+  expect(matchesSearch(row, "1 fix")).toBe(false);
+  expect(matchesSearch(row, "fix")).toBe(true);
+});
+
 test("criteria and the date part are projected", () => {
   const [row] = buildIssueRows([
     record({

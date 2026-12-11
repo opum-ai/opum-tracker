@@ -79,6 +79,7 @@ test("--port without a valid number is a usage error", async () => {
 test("--json prints the models without serving", async () => {
   const { code, out } = await run(["--json"], {
     cwd: "/repo",
+    rootIsDirectory: async () => true,
     load: async () => tracker([record({ id: "OTRK-1" })]),
     repositoryName: async () => "opum-tracker",
   });
@@ -97,11 +98,16 @@ test("serving returns null (keep the process alive) and prints the URL", async (
   let started = false;
   const { code, out } = await run([], {
     cwd: "/repo",
+    rootIsDirectory: async () => true,
     load: async () => tracker([record({ id: "OTRK-1" })]),
     repositoryName: async () => "opum-tracker",
     start: () => {
       started = true;
-      return { url: new URL("http://127.0.0.1:1234/") };
+      return {
+        url: new URL("http://127.0.0.1:1234/"),
+        port: 1234,
+        stop: () => {},
+      };
     },
   });
   expect(code).toBeNull();
@@ -112,6 +118,7 @@ test("serving returns null (keep the process alive) and prints the URL", async (
 test("a failed load exits 1 and names the file", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",
+    rootIsDirectory: async () => true,
     load: async () => {
       throw new TrackerRecordError(
         "/repo/.quest/tasks/X.json",
@@ -132,4 +139,88 @@ test("parseArgs accepts the root and port flags", () => {
     root: "/tmp/x",
     port: 8080,
   });
+});
+
+test("a missing --root exits 1", async () => {
+  const { code, err } = await run(["--root", "/definitely/not/a/directory"]);
+  expect(code).toBe(1);
+  expect(err.join("\n")).toContain("is not a directory");
+});
+
+test("--root with no value, or followed by a flag, is a usage error", async () => {
+  expect((await run(["--root"])).code).toBe(2);
+  expect((await run(["--root", "--json"])).code).toBe(2);
+});
+
+test("none prints a stderr note and still reports the model", async () => {
+  const { code, err } = await run(["--json"], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => ({
+      root: "/repo",
+      kind: "none",
+      dataDirectory: ".opum/tasks",
+      records: [],
+    }),
+    repositoryName: async () => "opum-tracker",
+  });
+  expect(code).toBe(0);
+  expect(err.join("\n")).toContain("no Opum Tasks data directory");
+});
+
+test("--port accepts only digits 0..65535", () => {
+  for (const bad of ["abc", "1e3", "8080.5", "70000", "-1", "0x10"]) {
+    expect(() => parseArgs(["--port", bad])).toThrow();
+  }
+  expect(parseArgs(["--port", "0"]).port).toBe(0);
+  expect(parseArgs(["--port", "8080"]).port).toBe(8080);
+});
+
+test("a server start failure prints one line and exits 1", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => "opum-tracker",
+    start: () => {
+      throw new Error("EADDRINUSE: address already in use");
+    },
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err[0]).toContain("could not start the server");
+  expect(err[0]).toContain("EADDRINUSE");
+  expect(err[0]).not.toContain("    at ");
+});
+
+test("the fail-closed line names the error class", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => {
+      throw new TrackerRecordError("/x.json", "bad");
+    },
+    repositoryName: async () => "opum-tracker",
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err.join("\n")).toContain("TrackerRecordError");
+});
+
+test("main runs against the real malformed and unknown-version fixtures (AC12)", async () => {
+  const malformed = await run([
+    "--json",
+    "--root",
+    join(import.meta.dir, "fixtures", "malformed"),
+  ]);
+  expect(malformed.code).toBe(1);
+  expect(malformed.err.join("\n")).toContain("not valid JSON");
+
+  const unknown = await run([
+    "--json",
+    "--root",
+    join(import.meta.dir, "fixtures", "unknown-version"),
+  ]);
+  expect(unknown.code).toBe(1);
+  expect(unknown.err.join("\n")).toContain("schemaVersion 2");
 });

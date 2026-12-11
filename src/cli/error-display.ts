@@ -41,9 +41,10 @@ function declaredUri(declared: string): string {
 }
 
 /**
- * The one line the CLI prints for a failed load. A versioned `$schema` URI is
- * bounded and escaped; every other value is escaped but kept whole. A page that
- * ever renders this must HTML-escape it, as the renderer does for every value.
+ * The one line the CLI prints for a failed load. A declared `$schema` URI and a
+ * declared `schemaVersion` are bounded and escaped; every other value is
+ * escaped but kept whole. A page that ever renders this must HTML-escape it, as
+ * the renderer does for every value.
  */
 export function formatLoadError(error: unknown): string {
   if (error instanceof TrackerRecordError) {
@@ -56,7 +57,16 @@ export function formatLoadError(error: unknown): string {
       const uri = escapeNonPrintable(
         boundDisplayedUri(declaredUri(cause.declared)),
       );
-      return `${file}: unknown task record schema version "${uri}"; this tracker understands version ${KNOWN_RECORD_SCHEMA_VERSION}`;
+      return `${file}: task record $schema "${uri}" is not on this tracker's $schema allow list (none known)`;
+    }
+    if (
+      cause instanceof UnknownRecordVersionError &&
+      cause.source === "schemaVersion"
+    ) {
+      const value = escapeNonPrintable(
+        boundDisplayedUri(declaredUri(cause.declared)),
+      );
+      return `${file}: task record schemaVersion ${value} is not the known version ${KNOWN_RECORD_SCHEMA_VERSION}`;
     }
     return `${file}: ${escapeNonPrintable(error.message)}`;
   }

@@ -28,7 +28,7 @@ test("a long URI is bounded and says how much was dropped", () => {
   expect(boundDisplayedUri("short")).toBe("short");
 });
 
-test("a hostile versioned URI is bounded and escaped in the CLI line", () => {
+test("a hostile unlisted $schema URI is bounded, escaped and named", () => {
   const uri = `https://example.test/‮\u009b<script>/${"a".repeat(260)}`;
   const cause = new UnknownRecordVersionError(JSON.stringify(uri), "$schema");
   const error = new TrackerRecordError(
@@ -38,6 +38,9 @@ test("a hostile versioned URI is bounded and escaped in the CLI line", () => {
   );
   const line = formatLoadError(error);
   expect(line).toContain("/repo/.quest/tasks/X.json");
+  expect(line).toContain(
+    "is not on this tracker's $schema allow list (none known)",
+  );
   expect(line).toContain("\\u{202E}");
   expect(line).toContain("\\u{009B}");
   expect(line).toContain("<script>"); // printable ASCII is not stripped
@@ -47,7 +50,7 @@ test("a hostile versioned URI is bounded and escaped in the CLI line", () => {
   expect(line).not.toContain("a".repeat(MAX_DISPLAYED_URI + 1));
 });
 
-test("a schemaVersion error keeps its message and is escaped", () => {
+test("a schemaVersion error is bounded, escaped and named", () => {
   const cause = new UnknownRecordVersionError("2", "schemaVersion");
   const line = formatLoadError(
     new TrackerRecordError("/repo/.quest/tasks/X.json", cause.message, {
@@ -55,7 +58,24 @@ test("a schemaVersion error keeps its message and is escaped", () => {
     }),
   );
   expect(line).toContain("/repo/.quest/tasks/X.json");
-  expect(line).toContain("schema version 2");
+  expect(line).toContain(
+    "task record schemaVersion 2 is not the known version 1",
+  );
+});
+
+test("a huge schemaVersion value is bounded", () => {
+  const huge = "x".repeat(500);
+  const cause = new UnknownRecordVersionError(
+    JSON.stringify(huge),
+    "schemaVersion",
+  );
+  const line = formatLoadError(
+    new TrackerRecordError("/repo/.quest/tasks/X.json", cause.message, {
+      cause,
+    }),
+  );
+  expect(line).toContain("more)");
+  expect(line).not.toContain(huge);
 });
 
 test("a duplicate-id error keeps every file name, escaped", () => {

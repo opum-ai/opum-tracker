@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
+
 import { BOTH_PRESENT_READ_NOTICE } from "../domain/data-directory.ts";
 import {
   type IssueRow,
-  searchHaystack,
   statusToken,
   visibleLabels,
 } from "../application/issues.ts";
@@ -96,7 +97,11 @@ function renderIssueRow(row: IssueRow, index: number): string {
     .join(" ");
   const security = row.security ? `<span class="pill sec">security</span>` : "";
   const labels = [chips, security].filter((part) => part !== "").join(" ");
-  return `<tr data-search="${escapeHtml(searchHaystack(row))}" data-status="${statusToken(
+  return `<tr data-id="${escapeHtml(row.id.toLowerCase())}" data-title="${escapeHtml(
+    row.title.toLowerCase(),
+  )}" data-labels="${escapeHtml(
+    row.labels.join(" ").toLowerCase(),
+  )}" data-status="${statusToken(
     row.status,
   )}" data-terminal="${row.terminal}" data-security="${row.security}" data-index="${index}"${
     index >= visibleLimit ? " hidden" : ""
@@ -140,7 +145,7 @@ ${rows}
 
 // The client script is plain single-quoted JS: no template literals, so it can
 // sit inside this module's own template string without interpolation.
-const clientScript = `
+export const clientScript = `
 (function () {
   var views = {
     overview: document.getElementById('view-overview'),
@@ -160,7 +165,7 @@ const clientScript = `
   });
   show('overview');
 
-  var rows = Array.prototype.slice.call(document.querySelectorAll('#issues-table tbody tr[data-search]'));
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#issues-table tbody tr[data-id]'));
   if (rows.length === 0) return;
   var q = document.getElementById('q');
   var status = document.getElementById('status');
@@ -185,7 +190,11 @@ const clientScript = `
     var matched = 0;
     var shown = 0;
     rows.forEach(function (row) {
-      var ok = (!term || row.dataset.search.indexOf(term) !== -1) &&
+      var matches = !term ||
+        row.dataset.id.indexOf(term) !== -1 ||
+        row.dataset.title.indexOf(term) !== -1 ||
+        row.dataset.labels.indexOf(term) !== -1;
+      var ok = matches &&
         statusOk(row, status.value) &&
         (!sec.checked || row.dataset.security === 'true');
       if (!ok) { row.hidden = true; return; }
@@ -204,6 +213,11 @@ const clientScript = `
   apply();
 })();
 `;
+
+/** The exact base64 SHA-256 of the inline script, for the CSP `script-src`. */
+export function inlineScriptHash(): string {
+  return createHash("sha256").update(clientScript, "utf8").digest("base64");
+}
 
 export interface PageInput {
   readonly overview: OverviewModel;
@@ -248,6 +262,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 td.num { font-variant-numeric: tabular-nums; }
+td, h1 { unicode-bidi: isolate; }
 code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
 .pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }

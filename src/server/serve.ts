@@ -1,33 +1,64 @@
-import type { LoadedTracker } from "../application/load-tracker.ts";
 import { buildIssueRows } from "../application/issues.ts";
+import type { LoadedTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
-import { renderPage } from "./render.ts";
+import { inlineScriptHash, renderPage } from "./render.ts";
+
+const NOSNIFF = { "x-content-type-options": "nosniff" } as const;
+
+function plain(status: number, message: string): Response {
+  return new Response(`${message}\n`, {
+    status,
+    headers: { ...NOSNIFF, "content-type": "text/plain; charset=utf-8" },
+  });
+}
 
 /**
- * The page handler: GET `/` only. Every other method and path gets 404, and no
- * endpoint mutates a task record (the read-only boundary, ADR section 14).
- * The page is rendered once from the loaded snapshot.
+ * DNS rebinding (B1): a page on another origin that rebinds to 127.0.0.1
+ * arrives with its own Host, which would otherwise read `/` as same-origin.
+ * Only the exact bound host and port are accepted.
+ */
+function hostAllowed(request: Request, port: number): boolean {
+  const host = request.headers.get("host");
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+}
+
+/**
+ * The page handler: GET `/` on the accepted Host only. Every other method,
+ * path or Host gets an error, and no endpoint mutates a task record (the
+ * read-only boundary, ADR section 14). The page is rendered once.
  */
 export function createHandler(
   loaded: LoadedTracker,
   repository: string,
+  port: number,
 ): (request: Request) => Response {
   const html = renderPage({
     overview: buildOverview(loaded, repository),
     issues: buildIssueRows(loaded.records),
   });
+  const contentSecurityPolicy = [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    `script-src 'sha256-${inlineScriptHash()}'`,
+    "frame-ancestors 'none'",
+  ].join("; ");
   return (request: Request): Response => {
+    if (!hostAllowed(request, port)) {
+      return plain(
+        421,
+        "Misdirected request: Host is not 127.0.0.1 or localhost on this port.",
+      );
+    }
     const url = new URL(request.url);
     if (request.method !== "GET" || url.pathname !== "/") {
-      return new Response("Not found\n", {
-        status: 404,
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      });
+      return plain(404, "Not found");
     }
     return new Response(html, {
       headers: {
+        ...NOSNIFF,
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
+        "content-security-policy": contentSecurityPolicy,
       },
     });
   };
@@ -42,15 +73,31 @@ export interface ServerOptions {
 
 export interface Server {
   readonly url: URL;
+  readonly port: number;
+  stop(force?: boolean): void;
 }
 
 /** Serve on the loopback interface only. */
 export function startServer(options: ServerOptions): Server {
-  const fetch = createHandler(options.loaded, options.repository);
+  let handler: ((request: Request) => Response) | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
-    fetch,
+    fetch: (request) =>
+      handler === undefined
+        ? plain(503, "Server is starting")
+        : handler(request),
   });
-  return { url: server.url };
+  const port = server.port;
+  if (port === undefined) {
+    throw new Error("Bun did not report the bound port");
+  }
+  handler = createHandler(options.loaded, options.repository, port);
+  return {
+    url: server.url,
+    port,
+    stop: (force?: boolean) => {
+      server.stop(force);
+    },
+  };
 }

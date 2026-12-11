@@ -90,3 +90,41 @@ test("an empty tracker shows empty states, not errors", () => {
   expect(html).toContain("No task records.");
   expect(html).not.toContain(BOTH_PRESENT_READ_NOTICE);
 });
+
+test("record-derived cells are bidi-isolated (N2)", () => {
+  const html = page([record({ id: "OTRK-1" })]);
+  expect(html).toContain("unicode-bidi: isolate");
+});
+
+test("the Issues table has the Location and Updated columns (AC7/8)", () => {
+  const html = page([
+    record({ id: "OTRK-1", updatedAt: "2026-12-11T00:00:00Z" }, "completed"),
+  ]);
+  expect(html).toContain("<th>Updated</th>");
+  expect(html).toContain("<th>Location</th>");
+  expect(html).toContain("2026-12-11");
+  expect(html).toContain("completed");
+});
+
+test("the page carries no decisions, planner, performance or release content (AC6)", () => {
+  const html = page([record({ id: "OTRK-1" })]);
+  for (const absent of [
+    ">Decisions<",
+    ">Planner<",
+    ">Performance<",
+    ">Current release<",
+    ">Milestones<",
+  ]) {
+    expect(html).not.toContain(absent);
+  }
+});
+
+test("search fields are separate data attributes, not one joined haystack (AC10)", () => {
+  const html = page([
+    record({ id: "OTRK-1", title: "Fix the bug", labels: ["backend"] }),
+  ]);
+  expect(html).toContain('data-id="otrk-1"');
+  expect(html).toContain('data-title="fix the bug"');
+  expect(html).toContain('data-labels="backend"');
+  expect(html).not.toContain("data-search=");
+});
