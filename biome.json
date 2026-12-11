@@ -5,7 +5,8 @@
       "src/**/*.ts",
       "test/**/*.ts",
       "bin/**/*.ts",
-      "*.json"
+      "*.json",
+      "!.claude"
     ]
   },
   "formatter": {

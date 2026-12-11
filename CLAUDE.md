@@ -61,7 +61,7 @@ slice lands.
 - **No rulesets on `dev` or `main`** as read on 2026-12-11; required checks land
   at the operator's 18 December sitting (ADR section 12; DEC-317 Q13). Say "no
   checks configured" for a `dev` PR until then.
-- **Floor paths.** Every PR here touches the package manifest, the lockfile, the
+- **Floor paths.** A PR that touches the package manifest, the lockfile, the
   CI workflow or the settings, so under DEC-335 it merges only after an Opus
   PR-head review.
 - **Tier 3 stays the operator's.** Registry publication, dist-tags and npm name
