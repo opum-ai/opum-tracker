@@ -1,0 +1,11 @@
+schema_version = 1
+name = "documentation"
+description = "Grounds documentation authoring in this bundle's entry point and the ADR that adopts the Opum Tracker design from opum-doc, so docs changes cite the design of record rather than restating it."
+kind = "specialist"
+max_tokens = 28330
+pinned = [
+  "index",
+]
+sources = [
+  "adr/0001-adopt-the-opum-tracker-design-from-opum-doc",
+]

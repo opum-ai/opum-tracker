@@ -1,0 +1,11 @@
+schema_version = 1
+name = "verification"
+description = "Retrieves the acceptance, contract and design evidence needed to verify an Opum Tracker change without widening its authority: the entry point and the adopting ADR."
+kind = "specialist"
+max_tokens = 46204
+pinned = [
+  "index",
+]
+sources = [
+  "adr/0001-adopt-the-opum-tracker-design-from-opum-doc",
+]

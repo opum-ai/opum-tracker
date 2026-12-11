@@ -1,0 +1,8 @@
+# Claude Code local, per-machine state (never shared)
+.claude/settings.local.json
+.claude/handovers/
+.claude/worktrees/
+
+# Bun
+node_modules/
+dist/
