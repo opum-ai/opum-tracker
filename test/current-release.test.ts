@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -76,7 +76,8 @@ test("one tag defines the release, with its commit and date", async () => {
   const release = await readCurrentRelease(dir);
   expect(release.tag).toBe("v0.1.0");
   expect(release.tagVersion).toBe("0.1.0");
-  // AC1: the TAGGED COMMIT's short SHA, not the annotated tag object's.
+  // B1/AC1: EQUALITY with the tagged commit, not the tag object's SHA.
+  expect(release.commit).toBe(revParse(dir, "refs/tags/v0.1.0^{commit}"));
   expect(release.commit).toBe(revParse(dir, "HEAD"));
   expect(release.commit).not.toBe(revParse(dir, "refs/tags/v0.1.0"));
   expect(release.taggedAt).toContain("2026-12-01");
@@ -88,6 +89,7 @@ test("a lightweight tag reports the commit too", async () => {
   git(dir, ["tag", "v0.1.0"]);
   const release = await readCurrentRelease(dir);
   expect(release.tag).toBe("v0.1.0");
+  expect(release.commit).toBe(revParse(dir, "refs/tags/v0.1.0^{commit}"));
   expect(release.commit).toBe(revParse(dir, "HEAD"));
 });
 
@@ -127,5 +129,54 @@ test("a missing package.json leaves the version null", async () => {
   const release = await readCurrentRelease(dir);
   expect(release.tag).toBe("v0.1.0");
   expect(release.packageVersion).toBeNull();
+  expect(release.packageVersionUnreadable).toBe(false);
   expect(release.candidate).toBeNull();
+});
+
+test("an unreadable package.json degrades the field and warns (N6)", async () => {
+  const dir = await newRepo();
+  tag(dir, "v0.1.0", "2026-12-01T00:00:00Z");
+  await rm(join(dir, "package.json"));
+  // A directory at package.json is a deterministic EISDIR, even as root.
+  await mkdir(join(dir, "package.json"));
+  const warnings: string[] = [];
+  const release = await readCurrentRelease(dir, {
+    warn: (line) => warnings.push(line),
+  });
+  expect(release.tag).toBe("v0.1.0");
+  expect(release.packageVersion).toBeNull();
+  expect(release.packageVersionUnreadable).toBe(true);
+  expect(release.candidate).toBeNull();
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("package.json");
+  expect(warnings[0]).toContain("unreadable");
+  expect(warnings[0]).not.toContain("\n");
+});
+
+test("a directory that is not a git repository warns instead of silently saying no release (N1)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "otrk5-plain-"));
+  roots.push(dir);
+  const warnings: string[] = [];
+  const release = await readCurrentRelease(dir, {
+    warn: (line) => warnings.push(line),
+  });
+  expect(release.tag).toBeNull();
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("git");
+  expect(warnings[0]).toContain("no release recorded");
+  expect(warnings[0]).not.toContain("\n");
+});
+
+test("a subdirectory of a repository does not read its parent's tags (N2)", async () => {
+  const dir = await newRepo();
+  tag(dir, "v9.9.9", "2026-12-01T00:00:00Z");
+  const subdirectory = join(dir, "sub");
+  await mkdir(subdirectory);
+  const warnings: string[] = [];
+  const release = await readCurrentRelease(subdirectory, {
+    warn: (line) => warnings.push(line),
+  });
+  expect(release.tag).toBeNull();
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("not the root of its git repository");
 });

@@ -13,6 +13,7 @@ const noRelease: CurrentRelease = {
   commit: null,
   taggedAt: null,
   packageVersion: null,
+  packageVersionUnreadable: false,
   candidate: null,
 };
 

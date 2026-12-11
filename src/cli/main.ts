@@ -42,7 +42,8 @@ Usage:
   opum-tracker --version       print the version
 
 The server binds 127.0.0.1 and answers GET / only, for Host 127.0.0.1:<port> or
-localhost:<port>; there is no write path.`;
+localhost:<port>; on port 80 the bare host is also accepted, as RFC 7230 lets a
+client omit the default port. There is no write path.`;
 
 class UsageError extends Error {}
 
@@ -180,7 +181,9 @@ export async function main(
 
   let release: Awaited<ReturnType<typeof readCurrentRelease>>;
   try {
-    release = await (deps.currentRelease ?? readCurrentRelease)(root);
+    release = await (deps.currentRelease ?? readCurrentRelease)(root, {
+      warn: (line) => io.err(line),
+    });
   } catch (error) {
     io.err(
       `opum-tracker: could not read the current release: ${formatLoadError(error)}`,

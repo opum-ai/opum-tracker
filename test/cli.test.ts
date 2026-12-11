@@ -39,6 +39,7 @@ async function run(
       taggedAt: null,
       packageVersion: "0.1.0",
       candidate: null,
+      packageVersionUnreadable: false,
     }),
     ...deps,
   });
@@ -117,6 +118,7 @@ test("--json prints the release alongside the models", async () => {
       taggedAt: "2026-12-01T00:00:00+00:00",
       packageVersion: "0.2.0",
       candidate: "0.2.0",
+      packageVersionUnreadable: false,
     }),
   });
   expect(code).toBe(0);
