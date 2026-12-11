@@ -6,6 +6,7 @@ import { readRepositoryName } from "../application/repository.ts";
 import type { Server, ServerOptions } from "../server/serve.ts";
 import { startServer } from "../server/serve.ts";
 import { VERSION } from "../version.ts";
+import { formatLoadError } from "./error-display.ts";
 
 /** Where the CLI writes. Injected so tests assert output without a console. */
 export interface CliIO {
@@ -131,9 +132,7 @@ export async function main(
   try {
     loaded = await load(root, { warn: (line) => io.err(line) });
   } catch (error) {
-    const file = (error as { file?: unknown }).file;
-    const message = error instanceof Error ? error.message : String(error);
-    io.err(typeof file === "string" ? `${file}: ${message}` : message);
+    io.err(formatLoadError(error));
     io.err("Opum Tracker did not render: a task record failed to validate.");
     return 1;
   }

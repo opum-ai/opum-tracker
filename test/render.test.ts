@@ -52,6 +52,15 @@ test("escapeHtml covers the five characters", () => {
   expect(escapeHtml(`&<>"'`)).toBe("&amp;&lt;&gt;&quot;&#39;");
 });
 
+test("a hostile value is HTML-escaped, including bidi and C1 controls", () => {
+  const hostile = `<script>‮\u009b`;
+  const html = page([record({ id: "OTRK-1", title: hostile })]);
+  expect(html).toContain("&lt;script&gt;");
+  expect(html).toContain("&#x202E;");
+  expect(html).toContain("&#x9B;");
+  expect(html).not.toContain(hostile);
+});
+
 test("the both-present conflict is a visible banner", () => {
   const html = page([record({ id: "OTRK-1" })], "both");
   expect(html).toContain(escapeHtml(BOTH_PRESENT_READ_NOTICE));

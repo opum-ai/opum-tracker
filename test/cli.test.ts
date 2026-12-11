@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
+import { TrackerRecordError } from "../src/adapters/records/codec.ts";
 import { main, parseArgs, usage } from "../src/cli/main.ts";
 import { VERSION } from "../src/version.ts";
 import { record } from "./helpers/records.ts";
@@ -112,9 +113,10 @@ test("a failed load exits 1 and names the file", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",
     load: async () => {
-      const error = new Error("unknown task record schema version 2");
-      (error as Error & { file: string }).file = "/repo/.quest/tasks/X.json";
-      throw error;
+      throw new TrackerRecordError(
+        "/repo/.quest/tasks/X.json",
+        "unknown task record schema version 2",
+      );
     },
     repositoryName: async () => "opum-tracker",
   });

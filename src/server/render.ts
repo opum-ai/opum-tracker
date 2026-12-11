@@ -16,7 +16,20 @@ export function escapeHtml(value: string): string {
     '"': "&quot;",
     "'": "&#39;",
   };
-  return value.replace(/[&<>"']/g, (char) => replacements[char] ?? char);
+  let out = "";
+  for (const character of value) {
+    const replacement = replacements[character];
+    if (replacement !== undefined) {
+      out += replacement;
+      continue;
+    }
+    const codePoint = character.codePointAt(0) ?? 0;
+    out +=
+      codePoint >= 0x20 && codePoint <= 0x7e
+        ? character
+        : `&#x${codePoint.toString(16).toUpperCase()};`;
+  }
+  return out;
 }
 
 const visibleLimit = 100;
