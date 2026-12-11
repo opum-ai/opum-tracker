@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -46,4 +46,34 @@ test("a committed bunfig.toml is refused", async () => {
     '[install]\nregistry = "https://example.test/"\n',
   );
   expect(run(root)).toBe(1);
+});
+
+test("a nested sub/.npmrc is refused (N6)", async () => {
+  const root = await emptyRoot();
+  await mkdir(join(root, "sub"), { recursive: true });
+  await writeFile(
+    join(root, "sub", ".npmrc"),
+    "registry=https://example.test/",
+  );
+  expect(run(root)).toBe(1);
+});
+
+test("node_modules is skipped (N6)", async () => {
+  const root = await emptyRoot();
+  await mkdir(join(root, "node_modules"), { recursive: true });
+  await writeFile(
+    join(root, "node_modules", ".npmrc"),
+    "registry=https://example.test/",
+  );
+  expect(run(root)).toBe(0);
+});
+
+test(".git is skipped (N6)", async () => {
+  const root = await emptyRoot();
+  await mkdir(join(root, ".git"), { recursive: true });
+  await writeFile(
+    join(root, ".git", ".npmrc"),
+    "registry=https://example.test/",
+  );
+  expect(run(root)).toBe(0);
 });

@@ -6,10 +6,13 @@ import { z } from "zod";
  * Unknown extra fields are preserved (passthrough): the contract is open, and
  * a future additive field must not make today's tracker fail.
  *
- * Version handling is deliberately NOT here; it lives in
+ * STRUCTURAL validation only. Cross-record alias/canonical-id uniqueness and
+ * gate-history replay are out of scope here; the loader separately fails closed
+ * on a duplicate task id across the record locations. Version handling lives in
  * `src/domain/record-version.ts`, the one place the rule is known.
  */
 const canonicalIdPattern = /^[A-Za-z][A-Za-z0-9]*-[1-9][0-9]*$/;
+const milestoneIdPattern = /^M-[1-9][0-9]*$/;
 
 const checkItemSchema = z.object({
   index: z.number().int().min(0),
@@ -51,7 +54,7 @@ export const taskRecordSchema = z
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
     finalSummary: z.string().optional(),
-    milestoneId: z.string().min(1).optional(),
+    milestoneId: z.string().regex(milestoneIdPattern).optional(),
     blockers: z.array(
       z.object({
         kind: z.enum(["opened", "cleared"]),
@@ -95,6 +98,13 @@ export const taskRecordSchema = z
         definitionOfDone: z.array(
           z.object({ index: z.number().int().min(0), text: z.string() }),
         ),
+      })
+      .optional(),
+    // Lenient on read by design, exactly as Tasks reads it.
+    resolution: z
+      .object({
+        kind: z.string().min(1),
+        survivor: z.string().min(1).optional(),
       })
       .optional(),
     // Preserved so a record round-trips; the version rule is elsewhere.

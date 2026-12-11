@@ -57,6 +57,7 @@ jobs:
 
   lore-check:
     name: lore check
+    needs: check
     # GITHUB-HOSTED ONLY (public repository).
     runs-on: ubuntu-latest
     timeout-minutes: 10
