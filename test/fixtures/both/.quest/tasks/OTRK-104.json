@@ -1,0 +1,30 @@
+{
+  "id": "OTRK-104",
+  "aliases": [],
+  "title": "Legacy task in a both workspace",
+  "status": "To Do",
+  "description": "A fixture read by the Opum Tracker read-model tests.",
+  "priority": "high",
+  "type": "feature",
+  "acceptanceCriteria": [
+    {
+      "index": 0,
+      "text": "one criterion",
+      "checked": false
+    }
+  ],
+  "definitionOfDone": [],
+  "plan": [],
+  "implementationNotes": [],
+  "comments": [],
+  "labels": [
+    "fixture"
+  ],
+  "documentation": [],
+  "dependencies": [],
+  "blockers": [],
+  "gates": [],
+  "gateEvents": [],
+  "createdAt": "2026-12-01T00:00:00.000Z",
+  "updatedAt": "2026-12-02T00:00:00.000Z"
+}
