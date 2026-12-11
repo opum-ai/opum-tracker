@@ -36,25 +36,31 @@ const FIELD_SEPARATOR = "\t";
 const TAG_FORMAT =
   "%(refname:short)\t%(objectname:short)\t%(creatordate:iso8601-strict)";
 
-/** The newest tag by creation date, or null (no tags, or not a git repo). */
+/** The newest tag by creation date, or null (no tags, no git, or not a repo). */
 function newestTag(root: string): TagRow | null {
-  const result = Bun.spawnSync(
-    [
-      "git",
-      "-C",
-      root,
-      "for-each-ref",
-      "--sort=-creatordate",
-      `--format=${TAG_FORMAT}`,
-      "refs/tags",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (result.exitCode !== 0) return null;
-  const line = result.stdout
-    .toString()
-    .split("\n")
-    .find((entry) => entry.trim() !== "");
+  let exitCode: number | null;
+  let stdout: string;
+  try {
+    const result = Bun.spawnSync(
+      [
+        "git",
+        "-C",
+        root,
+        "for-each-ref",
+        "--sort=-creatordate",
+        `--format=${TAG_FORMAT}`,
+        "refs/tags",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    exitCode = result.exitCode;
+    stdout = result.stdout.toString();
+  } catch {
+    // No git on PATH: there is no tag this tracker can read.
+    return null;
+  }
+  if (exitCode !== 0) return null;
+  const line = stdout.split("\n").find((entry) => entry.trim() !== "");
   if (line === undefined) return null;
   const [name, commit, at] = line.split(FIELD_SEPARATOR);
   if (name === undefined || name === "" || commit === undefined) return null;

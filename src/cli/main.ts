@@ -5,6 +5,7 @@ import type { LoadedTracker } from "../application/load-tracker.ts";
 import { loadTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
 import { readRepositoryName } from "../application/repository.ts";
+import { readCurrentRelease } from "../application/current-release.ts";
 import type { Server, ServerOptions } from "../server/serve.ts";
 import { startServer } from "../server/serve.ts";
 import { VERSION } from "../version.ts";
@@ -22,6 +23,7 @@ export interface CliDeps {
   readonly load?: typeof loadTracker;
   readonly start?: (options: ServerOptions) => Server;
   readonly repositoryName?: typeof readRepositoryName;
+  readonly currentRelease?: typeof readCurrentRelease;
   readonly rootIsDirectory?: (path: string) => Promise<boolean>;
 }
 
@@ -166,6 +168,16 @@ export async function main(
     loaded.dataDirectory,
   );
 
+  let release: Awaited<ReturnType<typeof readCurrentRelease>>;
+  try {
+    release = await (deps.currentRelease ?? readCurrentRelease)(root);
+  } catch (error) {
+    io.err(
+      `opum-tracker: could not read the current release: ${formatLoadError(error)}`,
+    );
+    return 1;
+  }
+
   if (parsed.json) {
     io.out(
       JSON.stringify(
@@ -175,6 +187,7 @@ export async function main(
           dataDirectory: loaded.dataDirectory,
           overview: buildOverview(loaded, repository),
           issues: buildIssueRows(loaded.records),
+          release,
         },
         null,
         2,
@@ -189,6 +202,7 @@ export async function main(
     server = start({
       loaded,
       repository,
+      release,
       ...(parsed.port === undefined ? {} : { port: parsed.port }),
     });
   } catch (error) {

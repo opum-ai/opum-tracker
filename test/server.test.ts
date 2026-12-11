@@ -2,9 +2,19 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
+import type { CurrentRelease } from "../src/application/current-release.ts";
 import { clientScript, inlineScriptHash } from "../src/server/render.ts";
 import { createHandler, startServer } from "../src/server/serve.ts";
 import { record } from "./helpers/records.ts";
+
+const noRelease: CurrentRelease = {
+  tag: null,
+  tagVersion: null,
+  commit: null,
+  taggedAt: null,
+  packageVersion: null,
+  candidate: null,
+};
 
 function loaded(records: readonly LoadedRecord[]) {
   return {
@@ -15,8 +25,12 @@ function loaded(records: readonly LoadedRecord[]) {
   };
 }
 
-function handler(records: readonly LoadedRecord[], port = 1234) {
-  return createHandler(loaded(records), "opum-tracker", port);
+function handler(
+  records: readonly LoadedRecord[],
+  port = 1234,
+  release: CurrentRelease = noRelease,
+) {
+  return createHandler(loaded(records), "opum-tracker", port, release);
 }
 
 function request(
@@ -35,6 +49,20 @@ test("GET / with the exact Host serves the page", async () => {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/html");
   expect(await response.text()).toContain("OTRK-1");
+});
+
+test("the served page carries the Current release tab", async () => {
+  const response = handler([], 1234, {
+    tag: "v0.1.0",
+    tagVersion: "0.1.0",
+    commit: "abc1234",
+    taggedAt: "2026-12-01T00:00:00+00:00",
+    packageVersion: "0.1.0",
+    candidate: null,
+  })(request());
+  const body = await response.text();
+  expect(body).toContain(">Current release<");
+  expect(body).toContain("abc1234");
 });
 
 test("the page carries nosniff and a CSP whose hash matches the served script", async () => {
@@ -89,6 +117,7 @@ test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
   const server = startServer({
     loaded: loaded([]),
     repository: "opum-tracker",
+    release: noRelease,
     port: 0,
   });
   try {

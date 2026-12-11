@@ -40,6 +40,7 @@ class StubDocument {
     for (const id of [
       "view-overview",
       "view-issues",
+      "view-release",
       "q",
       "status",
       "sec",
