@@ -223,4 +223,14 @@ test("main runs against the real malformed and unknown-version fixtures (AC12)",
   ]);
   expect(unknown.code).toBe(1);
   expect(unknown.err.join("\n")).toContain("schemaVersion 2");
+
+  const unknownSchema = await run([
+    "--json",
+    "--root",
+    join(import.meta.dir, "fixtures", "unknown-schema"),
+  ]);
+  expect(unknownSchema.code).toBe(1);
+  expect(unknownSchema.err.join("\n")).toContain(
+    "is not on this tracker's $schema allow list (none known)",
+  );
 });
