@@ -1,0 +1,10 @@
+schema_version = 1
+name = "implementation"
+description = "Grounds implementation work in the ADR that adopts the Opum Tracker design from opum-doc and in the bundle entry point, so the read-only boundary and the data-directory contract are applied rather than reinvented."
+kind = "specialist"
+max_tokens = 31451
+pinned = [
+  "adr/0001-adopt-the-opum-tracker-design-from-opum-doc",
+  "index",
+]
+sources = []

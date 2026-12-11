@@ -1,0 +1,11 @@
+schema_version = 1
+name = "review"
+description = "Reviews Opum Tracker changes against the adopting ADR: the read-only boundary, the mirrored data-directory classification, the fail-closed schema rule, and the version and runtime constraints."
+kind = "specialist"
+max_tokens = 32351
+pinned = [
+  "adr/0001-adopt-the-opum-tracker-design-from-opum-doc",
+]
+sources = [
+  "index",
+]

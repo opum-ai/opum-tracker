@@ -1,0 +1,57 @@
+name: CI
+
+# OTRK-1. Every action is pinned to a full commit SHA, the token is read-only,
+# and no lifecycle script runs on the runner (DEC-240 item 1). There is no
+# pull_request_target, no workflow_run, no secret and no publish, tag or stage
+# step here; publication is tier 3 and the operator's alone (DEC-325 option A).
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    # GITHUB-HOSTED ONLY. opum-tracker is public, so no self-hosted label may
+    # appear on any job in this repository (DEC-317 Q13).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # A committed .npmrc can redirect a registry or carry a token, so none may
+      # exist anywhere in the tree. This runs before install.
+      - name: refuse a committed .npmrc anywhere in the tree
+        shell: bash
+        run: |
+          found="$(find . -path ./.git -prune -o -iname '.npmrc' -print)"
+          if [ -n "$found" ]; then
+            echo "::error::a committed .npmrc is refused (it can redirect the registry or carry a token): $(printf '%s' "$found" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "no .npmrc in the tree"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: install
+        run: bun install --frozen-lockfile --ignore-scripts
+        shell: bash
+      - name: typecheck
+        run: bun run typecheck
+        shell: bash
+      - name: lint
+        run: bun run lint
+        shell: bash
+      - name: test
+        run: bun test
+        shell: bash
