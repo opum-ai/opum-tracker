@@ -186,12 +186,12 @@ test("release values are escaped like every other value (AC5)", () => {
   expect(html).not.toContain("<script>alert(1)</script>");
 });
 
-test("search fields are separate data attributes, not one joined haystack (AC10)", () => {
+test("search fields are separate data attributes, with labels as a JSON list (AC10, OTRK-7 item 4)", () => {
   const html = page([
     record({ id: "OTRK-1", title: "Fix the bug", labels: ["backend"] }),
   ]);
   expect(html).toContain('data-id="otrk-1"');
   expect(html).toContain('data-title="fix the bug"');
-  expect(html).toContain('data-labels="backend"');
+  expect(html).toContain('data-labels="[&quot;backend&quot;]"');
   expect(html).not.toContain("data-search=");
 });

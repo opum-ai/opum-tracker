@@ -163,10 +163,20 @@ export async function main(
     );
   }
 
-  const repository = await (deps.repositoryName ?? readRepositoryName)(
-    root,
-    loaded.dataDirectory,
-  );
+  let repository: string;
+  try {
+    repository = await (deps.repositoryName ?? readRepositoryName)(
+      root,
+      loaded.dataDirectory,
+    );
+  } catch (error) {
+    // OTRK-7 item 3: an unreadable workspace.toml (EACCES, EISDIR) is one
+    // line naming the reason, never an uncaught stack trace.
+    io.err(
+      `opum-tracker: could not read the repository name: ${formatLoadError(error)}`,
+    );
+    return 1;
+  }
 
   let release: Awaited<ReturnType<typeof readCurrentRelease>>;
   try {

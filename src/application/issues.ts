@@ -96,11 +96,6 @@ export function matchesStatusFilter(
   }
 }
 
-/** What the row's `data-search` attribute carries: the lower-cased haystack. */
-export function searchHaystack(row: IssueRow): string {
-  return [row.id, row.title, ...row.labels].join(" ").toLowerCase();
-}
-
 /** Labels shown as chips: at most three, with the security marker separate. */
 export function visibleLabels(row: IssueRow): readonly string[] {
   return row.labels

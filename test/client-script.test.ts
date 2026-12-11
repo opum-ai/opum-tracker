@@ -1,8 +1,80 @@
 import { expect, test } from "bun:test";
 
-import { isSecurityLabel, statusToken } from "../src/application/issues.ts";
-import { isTerminalStatus } from "../src/application/overview.ts";
-import { clientScript } from "../src/server/render.ts";
+import type { CurrentRelease } from "../src/application/current-release.ts";
+import { buildIssueRows } from "../src/application/issues.ts";
+import type { LoadedRecord } from "../src/application/load-tracker.ts";
+import { buildOverview } from "../src/application/overview.ts";
+import { clientScript, renderPage } from "../src/server/render.ts";
+import { record } from "./helpers/records.ts";
+
+const noRelease: CurrentRelease = {
+  tag: null,
+  tagVersion: null,
+  commit: null,
+  taggedAt: null,
+  packageVersion: null,
+  candidate: null,
+};
+
+/** OTRK-7 item 7: the rows under test are parsed from the page the server
+ * actually renders, not built from the TypeScript helpers, so the test
+ * exercises the real markup (`data-*` attributes and escaping included). */
+function html(records: readonly LoadedRecord[]): string {
+  const loaded = {
+    root: "/repo",
+    kind: "legacy" as const,
+    dataDirectory: ".quest",
+    records,
+  };
+  return renderPage({
+    overview: buildOverview(loaded, "opum-tracker"),
+    issues: buildIssueRows(records),
+    release: noRelease,
+  });
+}
+
+const namedEntities: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  "#39": "'",
+};
+
+function decodeEntities(value: string): string {
+  return value.replace(
+    /&(amp|lt|gt|quot|#39|#x[0-9A-Fa-f]+);/g,
+    (whole: string, entity: string) => {
+      if (entity.startsWith("#x")) {
+        return String.fromCodePoint(Number.parseInt(entity.slice(2), 16));
+      }
+      return namedEntities[entity] ?? whole;
+    },
+  );
+}
+
+function attributesOf(tag: string): Record<string, string> {
+  const attributes: Record<string, string> = {};
+  const pattern = /([a-zA-Z0-9:-]+)="([^"]*)"/g;
+  let match = pattern.exec(tag);
+  while (match !== null) {
+    const name = match[1];
+    const value = match[2];
+    if (name !== undefined && value !== undefined) {
+      attributes[name] = decodeEntities(value);
+    }
+    match = pattern.exec(tag);
+  }
+  return attributes;
+}
+
+function datasetOf(attributes: Record<string, string>): Record<string, string> {
+  const dataset: Record<string, string> = {};
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith("data-")) dataset[name.slice("data-".length)] = value;
+  }
+  return dataset;
+}
 
 /** A minimal DOM stub, just enough to execute the real served client script. */
 class StubElement {
@@ -33,20 +105,38 @@ class StubElement {
   }
 }
 
+function rowsFromHtml(page: string): StubElement[] {
+  const table = page.slice(page.indexOf('<table id="issues-table">'));
+  const tags = table.match(/<tr data-id="[^"]*"[^>]*>/g) ?? [];
+  return tags.map((tag) => {
+    const element = new StubElement(datasetOf(attributesOf(tag)));
+    element.hidden = /\shidden(?=[\s>])/.test(tag);
+    return element;
+  });
+}
+
+function navFromHtml(page: string): StubElement[] {
+  const nav = page.slice(page.indexOf("<nav>"), page.indexOf("</nav>"));
+  const tags = nav.match(/<button [^>]*data-view="[^"]*"[^>]*>/g) ?? [];
+  return tags.map((tag) => new StubElement(datasetOf(attributesOf(tag))));
+}
+
+function viewIdsFromHtml(page: string): string[] {
+  return [...page.matchAll(/<section id="([^"]+)"/g)]
+    .map((match) => match[1])
+    .filter((id): id is string => id !== undefined);
+}
+
 class StubDocument {
   private readonly byId = new Map<string, StubElement>();
 
-  constructor(private readonly rows: readonly StubElement[]) {
-    for (const id of [
-      "view-overview",
-      "view-issues",
-      "view-release",
-      "q",
-      "status",
-      "sec",
-      "more",
-      "count",
-    ]) {
+  constructor(
+    private readonly rows: readonly StubElement[],
+    private readonly nav: readonly StubElement[],
+    viewIds: readonly string[],
+  ) {
+    for (const id of viewIds) this.byId.set(id, new StubElement());
+    for (const id of ["q", "status", "sec", "more", "count"]) {
       this.byId.set(id, new StubElement());
     }
     const status = this.byId.get("status");
@@ -58,37 +148,17 @@ class StubDocument {
   }
 
   querySelectorAll(selector: string): readonly StubElement[] {
-    if (selector === "[data-view]") {
-      return [
-        new StubElement({ view: "overview" }),
-        new StubElement({ view: "issues" }),
-      ];
-    }
+    if (selector === "[data-view]") return this.nav;
     if (selector === "#issues-table tbody tr[data-id]") return this.rows;
     return [];
   }
 }
 
-function row(task: {
-  id: string;
-  title: string;
-  status?: string;
-  labels?: string[];
-}): StubElement {
-  const status = task.status ?? "To Do";
-  const labels = task.labels ?? [];
-  return new StubElement({
-    id: task.id.toLowerCase(),
-    title: task.title.toLowerCase(),
-    labels: labels.join(" ").toLowerCase(),
-    status: statusToken(status),
-    terminal: String(isTerminalStatus(status)),
-    security: String(isSecurityLabel(labels)),
-  });
-}
-
-function runClient(rows: readonly StubElement[]) {
-  const document = new StubDocument(rows);
+function runClient(records: readonly LoadedRecord[]) {
+  const page = html(records);
+  const rows = rowsFromHtml(page);
+  const nav = navFromHtml(page);
+  const document = new StubDocument(rows, nav, viewIdsFromHtml(page));
   new Function("document", clientScript)(document);
   const get = (id: string): StubElement => {
     const element = document.getElementById(id);
@@ -97,11 +167,20 @@ function runClient(rows: readonly StubElement[]) {
   };
   const q = get("q");
   return {
+    page,
+    rows,
+    nav,
     q,
     status: get("status"),
     sec: get("sec"),
     more: get("more"),
     count: get("count"),
+    view: (name: string) => get(`view-${name}`),
+    button: (name: string) => {
+      const button = nav.find((entry) => entry.dataset.view === name);
+      if (button === undefined) throw new Error(`missing ${name} button`);
+      return button;
+    },
     search(value: string) {
       q.value = value;
       q.fire("input");
@@ -109,75 +188,110 @@ function runClient(rows: readonly StubElement[]) {
   };
 }
 
-test("the default status filter shows open rows and hides terminal ones", () => {
-  const open = row({ id: "OTRK-1", title: "Open" });
-  const done = row({ id: "OTRK-2", title: "Done", status: "Done" });
-  runClient([open, done]);
-  expect(open.hidden).toBe(false);
-  expect(done.hidden).toBe(true);
+test("the parsed markup is the server's own rows and labels", () => {
+  const records = [
+    record({
+      id: "OTRK-1",
+      title: "Fix the <bug> & ship",
+      labels: ["Backend", "a1", "fix"],
+    }),
+  ];
+  const client = runClient(records);
+  expect(client.rows).toHaveLength(1);
+  expect(client.rows[0]?.dataset.title).toBe("fix the <bug> & ship");
+  expect(client.rows[0]?.dataset.labels).toBe('["backend","a1","fix"]');
+  expect(client.rows[0]?.dataset.status).toBe("todo");
 });
 
-test("search does not match across field boundaries ('1 fix')", () => {
-  const boundary = row({ id: "OTRK-1", title: "Fix the bug" });
-  const inside = row({ id: "OTRK-9", title: "Resolve 1 fix in the parser" });
-  const client = runClient([boundary, inside]);
+test("the default status filter shows open rows and hides terminal ones", () => {
+  const client = runClient([
+    record({ id: "OTRK-1", title: "Open" }),
+    record({ id: "OTRK-2", title: "Done", status: "Done" }),
+  ]);
+  expect(client.rows[0]?.hidden).toBe(false);
+  expect(client.rows[1]?.hidden).toBe(true);
+});
+
+test("search does not match across label boundaries ('1 fix')", () => {
+  const client = runClient([
+    record({ id: "OTRK-1", title: "Tagged", labels: ["a1", "fix"] }),
+    record({ id: "OTRK-9", title: "Resolve 1 fix in the parser" }),
+  ]);
   client.search("1 fix");
-  expect(boundary.hidden).toBe(true);
-  expect(inside.hidden).toBe(false);
+  expect(client.rows[0]?.hidden).toBe(true);
+  expect(client.rows[1]?.hidden).toBe(false);
+  client.search("a1");
+  expect(client.rows[0]?.hidden).toBe(false);
 });
 
 test("search is case-insensitive over id, title and labels", () => {
-  const byId = row({ id: "OTRK-17", title: "Something" });
-  const byTitle = row({ id: "OTRK-18", title: "Widget repair" });
-  const byLabel = row({ id: "OTRK-19", title: "Other", labels: ["Backend"] });
-  const client = runClient([byId, byTitle, byLabel]);
+  const client = runClient([
+    record({ id: "OTRK-17", title: "Something" }),
+    record({ id: "OTRK-18", title: "Widget repair" }),
+    record({ id: "OTRK-19", title: "Other", labels: ["Backend"] }),
+  ]);
   client.search("otrk-17");
-  expect(byId.hidden).toBe(false);
-  expect(byTitle.hidden).toBe(true);
+  expect(client.rows[0]?.hidden).toBe(false);
+  expect(client.rows[1]?.hidden).toBe(true);
   client.search("WIDGET");
-  expect(byTitle.hidden).toBe(false);
-  expect(byId.hidden).toBe(true);
+  expect(client.rows[1]?.hidden).toBe(false);
+  expect(client.rows[0]?.hidden).toBe(true);
   client.search("backend");
-  expect(byLabel.hidden).toBe(false);
+  expect(client.rows[2]?.hidden).toBe(false);
 });
 
 test("the status filter selects the requested bucket", () => {
-  const todo = row({ id: "OTRK-1", title: "a", status: "To Do" });
-  const done = row({ id: "OTRK-2", title: "b", status: "Done" });
-  const client = runClient([todo, done]);
+  const client = runClient([
+    record({ id: "OTRK-1", title: "a", status: "To Do" }),
+    record({ id: "OTRK-2", title: "b", status: "Done" }),
+  ]);
   client.status.value = "Done";
   client.status.fire("change");
-  expect(todo.hidden).toBe(true);
-  expect(done.hidden).toBe(false);
+  expect(client.rows[0]?.hidden).toBe(true);
+  expect(client.rows[1]?.hidden).toBe(false);
   client.status.value = "all";
   client.status.fire("change");
-  expect(todo.hidden).toBe(false);
-  expect(done.hidden).toBe(false);
+  expect(client.rows[0]?.hidden).toBe(false);
+  expect(client.rows[1]?.hidden).toBe(false);
 });
 
 test("security-only shows security and consent rows", () => {
-  const security = row({ id: "OTRK-1", title: "a", labels: ["security"] });
-  const consent = row({ id: "OTRK-2", title: "b", labels: ["consent"] });
-  const other = row({ id: "OTRK-3", title: "c", labels: ["docs"] });
-  const client = runClient([security, consent, other]);
+  const client = runClient([
+    record({ id: "OTRK-1", title: "a", labels: ["security"] }),
+    record({ id: "OTRK-2", title: "b", labels: ["consent"] }),
+    record({ id: "OTRK-3", title: "c", labels: ["docs"] }),
+  ]);
   client.sec.checked = true;
   client.sec.fire("change");
-  expect(security.hidden).toBe(false);
-  expect(consent.hidden).toBe(false);
-  expect(other.hidden).toBe(true);
+  expect(client.rows[0]?.hidden).toBe(false);
+  expect(client.rows[1]?.hidden).toBe(false);
+  expect(client.rows[2]?.hidden).toBe(true);
 });
 
 test("100 rows are shown, and 200 more per action", () => {
-  const rows = Array.from({ length: 150 }, (_, index) =>
-    row({ id: `OTRK-${index + 1}`, title: `Task ${index + 1}` }),
+  const records = Array.from({ length: 150 }, (_, index) =>
+    record({ id: `OTRK-${index + 1}`, title: `Task ${index + 1}` }),
   );
-  const client = runClient(rows);
-  expect(rows.slice(0, 100).every((entry) => entry.hidden === false)).toBe(
-    true,
-  );
-  expect(rows.slice(100).every((entry) => entry.hidden === true)).toBe(true);
+  const client = runClient(records);
+  expect(client.rows.slice(0, 100).every((entry) => !entry.hidden)).toBe(true);
+  expect(client.rows.slice(100).every((entry) => entry.hidden)).toBe(true);
   expect(client.more.hidden).toBe(false);
   client.more.fire("click");
-  expect(rows.every((entry) => entry.hidden === false)).toBe(true);
+  expect(client.rows.every((entry) => !entry.hidden)).toBe(true);
   expect(client.more.hidden).toBe(true);
+});
+
+test("the nav switches views, including Current release", () => {
+  const client = runClient([record({ id: "OTRK-1" })]);
+  expect(client.view("overview").hidden).toBe(false);
+  expect(client.view("issues").hidden).toBe(true);
+  expect(client.view("release").hidden).toBe(true);
+  client.button("release").fire("click");
+  expect(client.view("overview").hidden).toBe(true);
+  expect(client.view("issues").hidden).toBe(true);
+  expect(client.view("release").hidden).toBe(false);
+  expect(client.button("release").attributes.get("aria-selected")).toBe("true");
+  expect(client.button("overview").attributes.get("aria-selected")).toBe(
+    "false",
+  );
 });

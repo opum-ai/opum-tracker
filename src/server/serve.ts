@@ -16,11 +16,14 @@ function plain(status: number, message: string): Response {
 /**
  * DNS rebinding (B1): a page on another origin that rebinds to 127.0.0.1
  * arrives with its own Host, which would otherwise read `/` as same-origin.
- * Only the exact bound host and port are accepted.
+ * Only the exact bound host and port are accepted. RFC 7230 lets a client omit
+ * the default port from Host, so on port 80 the bare loopback names are the
+ * same origin (OTRK-7 item 2).
  */
 function hostAllowed(request: Request, port: number): boolean {
   const host = request.headers.get("host");
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+  if (host === `127.0.0.1:${port}` || host === `localhost:${port}`) return true;
+  return port === 80 && (host === "127.0.0.1" || host === "localhost");
 }
 
 /**
@@ -44,6 +47,8 @@ export function createHandler(
     "style-src 'unsafe-inline'",
     `script-src 'sha256-${inlineScriptHash()}'`,
     "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
   ].join("; ");
   return (request: Request): Response => {
     if (!hostAllowed(request, port)) {
