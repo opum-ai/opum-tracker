@@ -68,9 +68,13 @@ export interface LoadDecisionsOptions {
   readonly fs?: DecisionFileSystem;
 }
 
-function absent(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
+/**
+ * Only ENOENT is "not there". A path that exists but is not a directory
+ * (ENOTDIR) is a malformed workspace and surfaces, exactly as the task loader
+ * surfaces it (N3).
+ */
+function notFound(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 /** Fail closed on a declared version the tracker does not know, naming the file. */
@@ -126,7 +130,7 @@ async function readPlanning(
   try {
     bytes = await fs.readFile(file);
   } catch (error) {
-    if (absent(error)) return [];
+    if (notFound(error)) return [];
     throw error;
   }
   const value = decodeRecordBytes(bytes, file);
@@ -180,7 +184,7 @@ async function readQuestions(
     names = await fs.readdir(directory);
   } catch (error) {
     // A missing questions/ directory is an empty family, not an error (AC2).
-    if (absent(error)) return [];
+    if (notFound(error)) return [];
     throw error;
   }
   const idOf = (name: string): string => name.slice(0, -".json".length);
@@ -200,7 +204,7 @@ async function readQuestions(
     } catch (error) {
       // A file that vanished between the listing and the read is skipped, as
       // the task loader skips a vanished record.
-      if (absent(error)) continue;
+      if (notFound(error)) continue;
       throw error;
     }
     const value = decodeRecordBytes(bytes, file);

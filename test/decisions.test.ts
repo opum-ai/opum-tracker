@@ -295,6 +295,19 @@ test("to-dos are exactly To Do and Paused, To Do first then newest first (AC3, A
   expect(loaded.toDos[0]?.priority).toBeNull();
 });
 
+test("a questions path that is a file fails closed, not as an absent family (N3)", async () => {
+  const root = await newRoot();
+  await mkdir(join(root, ".quest"), { recursive: true });
+  await writeFile(join(root, ".quest", "questions"), "not a directory");
+  expect(load(root)).rejects.toThrow(/ENOTDIR/);
+});
+
+test("a data directory that is a file fails closed, not as an absent family (N3)", async () => {
+  const root = await newRoot();
+  await writeFile(join(root, ".quest"), "not a directory");
+  expect(load(root, [], ".quest")).rejects.toThrow(/ENOTDIR/);
+});
+
 test("the families are read from the active data directory, here .opum/tasks (AC1)", async () => {
   const root = await newRoot();
   await writePlanning(root, ".opum/tasks", { decisions: [decision()] });
