@@ -15,6 +15,7 @@ const noRelease: CurrentRelease = {
   taggedAt: null,
   packageVersion: null,
   candidate: null,
+  packageVersionUnreadable: false,
 };
 
 function page(
@@ -139,6 +140,7 @@ test("the Current release tab shows the tag, commit and tag date (AC1/AC2)", () 
     taggedAt: "2026-12-01T00:00:00+00:00",
     packageVersion: "0.1.0",
     candidate: null,
+    packageVersionUnreadable: false,
   });
   expect(html).toContain("<dt>Tag</dt>");
   expect(html).toContain("v0.1.0");
@@ -156,6 +158,7 @@ test("a differing package version is shown as the candidate (AC3)", () => {
     taggedAt: "2026-12-01T00:00:00+00:00",
     packageVersion: "0.2.0",
     candidate: "0.2.0",
+    packageVersionUnreadable: false,
   });
   expect(html).toContain("<dt>Candidate</dt>");
   expect(html).toContain("0.2.0");
@@ -170,6 +173,14 @@ test("no tag is a valid empty state saying no release recorded (AC4)", () => {
   expect(html).not.toContain("<dt>Tag</dt>");
 });
 
+test("an unreadable package.json renders as unreadable (N6)", () => {
+  const html = page([], "legacy", {
+    ...noRelease,
+    packageVersionUnreadable: true,
+  });
+  expect(html).toContain("package.json version: <code>unreadable</code>");
+});
+
 test("release values are escaped like every other value (AC5)", () => {
   const html = page([], "legacy", {
     tag: `<script>alert(1)</script>`,
@@ -178,6 +189,7 @@ test("release values are escaped like every other value (AC5)", () => {
     taggedAt: `2026-12-01\u009b`,
     packageVersion: `1.0.0"&`,
     candidate: `1.0.0"&`,
+    packageVersionUnreadable: false,
   });
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(html).toContain("&#x202E;");

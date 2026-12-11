@@ -98,11 +98,15 @@ function renderLabels(overview: OverviewModel): string {
  * Milestones are deliberately absent -- they belong to the Planner.
  */
 function renderRelease(release: CurrentRelease): string {
+  const version = release.packageVersionUnreadable
+    ? "unreadable"
+    : release.packageVersion;
   if (release.tag === null) {
+    // N5: the package version is page text; isolate it like every other value.
     const packageVersion =
-      release.packageVersion === null
+      version === null
         ? ""
-        : `<p class="muted">package.json version: <code>${escapeHtml(release.packageVersion)}</code></p>`;
+        : `<p class="muted">package.json version: <code>${escapeHtml(version)}</code></p>`;
     return `<p class="empty">No release recorded.</p>${packageVersion}`;
   }
   const rows: string[] = [
@@ -110,9 +114,7 @@ function renderRelease(release: CurrentRelease): string {
     `<div><dt>Commit</dt><dd><code>${escapeHtml(release.commit ?? "—")}</code></dd></div>`,
     `<div><dt>Tagged</dt><dd>${escapeHtml(release.taggedAt ?? "—")}</dd></div>`,
     `<div><dt>package.json</dt><dd>${
-      release.packageVersion === null
-        ? "—"
-        : `<code>${escapeHtml(release.packageVersion)}</code>`
+      version === null ? "—" : `<code>${escapeHtml(version)}</code>`
     }</dd></div>`,
   ];
   if (release.candidate !== null) {
@@ -302,7 +304,7 @@ th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line
 th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 td.num { font-variant-numeric: tabular-nums; }
 td, dd, h1 { unicode-bidi: isolate; }
-code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; unicode-bidi: isolate; }
 .chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
 .pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
 .pill.sec { background: #fbe3d6; color: #7a2e00; }

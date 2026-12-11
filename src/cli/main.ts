@@ -170,7 +170,9 @@ export async function main(
 
   let release: Awaited<ReturnType<typeof readCurrentRelease>>;
   try {
-    release = await (deps.currentRelease ?? readCurrentRelease)(root);
+    release = await (deps.currentRelease ?? readCurrentRelease)(root, {
+      warn: (line) => io.err(line),
+    });
   } catch (error) {
     io.err(
       `opum-tracker: could not read the current release: ${formatLoadError(error)}`,

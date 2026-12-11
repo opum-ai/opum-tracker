@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /**
  * OTRK-5, ruling 3 (opum-doc on the operator's behalf, 2026-12-11):
@@ -10,6 +11,11 @@ import { join } from "node:path";
  *
  * This module reads git and package.json only. It writes nothing and does not
  * touch the task-record loader.
+ *
+ * Git is spawned once, with a fixed argv, from the repository root. It can fail
+ * for a reason that is not "there are no tags" (git missing, not a repository,
+ * a safe.directory refusal); that prints one stderr line through `warn` instead
+ * of silently reading as "No release recorded" (N1).
  */
 export interface CurrentRelease {
   /** The newest tag's short name, or null when the repository has none. */
@@ -22,8 +28,15 @@ export interface CurrentRelease {
   readonly taggedAt: string | null;
   /** package.json's version, or null when it is absent or unreadable. */
   readonly packageVersion: string | null;
+  /** True when package.json exists but could not be read (EACCES, EISDIR...). */
+  readonly packageVersionUnreadable: boolean;
   /** packageVersion when it differs from tagVersion; otherwise null. */
   readonly candidate: string | null;
+}
+
+export interface ReadCurrentReleaseOptions {
+  /** One line per git or package.json failure. Defaults to stderr. */
+  readonly warn?: (line: string) => void;
 }
 
 interface TagRow {
@@ -32,75 +45,195 @@ interface TagRow {
   readonly at: string;
 }
 
-const FIELD_SEPARATOR = "\t";
-// An annotated tag's `%(objectname)` is the tag OBJECT, not the commit it
-// points at, so the dereferenced `%(*objectname:short)` is the tagged commit
-// and is empty for a lightweight tag (AC1: the tagged commit's short SHA).
-const TAG_FORMAT =
-  "%(refname:short)\t%(objectname:short)\t%(*objectname:short)\t%(creatordate:iso8601-strict)";
+interface GitResult {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
 
-/** The newest tag by creation date, or null (no tags, no git, or not a repo). */
-function newestTag(root: string): TagRow | null {
-  let exitCode: number | null;
-  let stdout: string;
+type GitOrError = GitResult | { readonly error: string };
+
+const FIELD_SEPARATOR = "\t";
+// "Newest" is newest by creatordate ACROSS ALL refs/tags (annotated tags by
+// tagger date, lightweight tags by commit date). The commit column dereferences
+// an annotated tag: %(objectname) is the tag OBJECT, not the tagged commit
+// (B1, AC1).
+const TAG_FORMAT =
+  "%(refname:short)\t%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)\t%(creatordate:iso8601-strict)";
+const MAX_WARNING = 300;
+
+/** Variables that would redirect git to another repository or object store. */
+const REDIRECTING_GIT_VARIABLES = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+]);
+
+function gitEnvironment(): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !REDIRECTING_GIT_VARIABLES.has(name)) {
+      environment[name] = value;
+    }
+  }
+  // N3: never lazily fetch a missing object, never prompt on a terminal.
+  environment.GIT_NO_LAZY_FETCH = "1";
+  environment.GIT_TERMINAL_PROMPT = "0";
+  return environment;
+}
+
+const GIT_ENVIRONMENT = gitEnvironment();
+
+/** Collapse to one line and cap it, so a warning never spills or floods. */
+function oneLine(value: string): string {
+  const collapsed = value.replace(/[\r\n\t]+/g, " ").trim();
+  return collapsed.length > MAX_WARNING
+    ? `${collapsed.slice(0, MAX_WARNING)}…`
+    : collapsed;
+}
+
+function runGit(root: string, args: readonly string[]): GitOrError {
   try {
-    const result = Bun.spawnSync(
-      [
-        "git",
-        "-C",
-        root,
-        "for-each-ref",
-        "--sort=-creatordate",
-        `--format=${TAG_FORMAT}`,
-        "refs/tags",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
+    const result = Bun.spawnSync(["git", "-C", root, ...args], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: GIT_ENVIRONMENT,
+    });
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function isGitError(result: GitOrError): result is { readonly error: string } {
+  return "error" in result;
+}
+
+/** One stderr line for a git call that could not answer (N1). */
+function warnGit(
+  warn: (line: string) => void,
+  what: string,
+  result: GitOrError,
+): void {
+  if (isGitError(result)) {
+    warn(
+      `Warning: could not run git for ${what}: ${oneLine(result.error)}; showing no release recorded.`,
     );
-    exitCode = result.exitCode;
-    stdout = result.stdout.toString();
+    return;
+  }
+  const detail = oneLine(result.stderr);
+  warn(
+    `Warning: git ${what} failed (exit ${result.exitCode ?? "unknown"})${detail === "" ? "" : `: ${detail}`}; showing no release recorded.`,
+  );
+}
+
+function sameDirectory(left: string, right: string): boolean {
+  try {
+    return realpathSync(left) === realpathSync(right);
   } catch {
-    // No git on PATH: there is no tag this tracker can read.
+    return resolve(left) === resolve(right);
+  }
+}
+
+function newestTag(root: string, warn: (line: string) => void): TagRow | null {
+  // N2: read only the repository's own tags. A subdirectory would otherwise
+  // discover a parent repository and show ITS tags.
+  const toplevel = runGit(root, ["rev-parse", "--show-toplevel"]);
+  if (isGitError(toplevel) || toplevel.exitCode !== 0) {
+    warnGit(warn, "repository discovery", toplevel);
     return null;
   }
-  if (exitCode !== 0) return null;
-  const line = stdout.split("\n").find((entry) => entry.trim() !== "");
+  const discovered = toplevel.stdout.trim();
+  if (discovered === "" || !sameDirectory(root, discovered)) {
+    const where = discovered === "" ? "" : ` (${oneLine(discovered)})`;
+    warn(
+      `Warning: ${root} is not the root of its git repository${where}; showing no release recorded.`,
+    );
+    return null;
+  }
+
+  const listed = runGit(root, [
+    "for-each-ref",
+    "--count=1",
+    "--sort=-creatordate",
+    `--format=${TAG_FORMAT}`,
+    "refs/tags",
+  ]);
+  if (isGitError(listed) || listed.exitCode !== 0) {
+    warnGit(warn, "for-each-ref", listed);
+    return null;
+  }
+  const output = listed.stdout;
+  const line = output.split("\n").find((entry) => entry.trim() !== "");
   if (line === undefined) return null;
-  const [name, taggedObject, taggedCommit, at] = line.split(FIELD_SEPARATOR);
-  if (name === undefined || name === "" || taggedObject === undefined) {
-    return null;
-  }
-  const commit =
-    taggedCommit === undefined || taggedCommit === ""
-      ? taggedObject
-      : taggedCommit;
+  const [name, commit, at] = line.split(FIELD_SEPARATOR);
+  if (name === undefined || name === "" || commit === undefined) return null;
   return { name, commit, at: at ?? "" };
 }
 
-async function readPackageVersion(root: string): Promise<string | null> {
+interface PackageVersion {
+  readonly version: string | null;
+  readonly unreadable: boolean;
+}
+
+async function readPackageVersion(
+  root: string,
+  warn: (line: string) => void,
+): Promise<PackageVersion> {
+  const file = join(root, "package.json");
   let raw: string;
   try {
-    raw = await readFile(join(root, "package.json"), "utf8");
+    raw = await readFile(file, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw error;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { version: null, unreadable: false };
+    }
+    // N6: the version is optional, so an unreadable file degrades the field
+    // instead of failing the whole tracker.
+    const message = error instanceof Error ? error.message : String(error);
+    warn(
+      `Warning: could not read ${file}: ${oneLine(message)}; showing the package version as unreadable.`,
+    );
+    return { version: null, unreadable: true };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return { version: null, unreadable: false };
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
+  if (typeof parsed !== "object" || parsed === null) {
+    return { version: null, unreadable: false };
+  }
   const version = (parsed as Record<string, unknown>).version;
-  return typeof version === "string" && version !== "" ? version : null;
+  return {
+    version: typeof version === "string" && version !== "" ? version : null,
+    unreadable: false,
+  };
 }
 
 export async function readCurrentRelease(
   root: string,
+  options: ReadCurrentReleaseOptions = {},
 ): Promise<CurrentRelease> {
-  const tag = newestTag(root);
-  const packageVersion = await readPackageVersion(root);
+  const warn = options.warn ?? ((line: string) => console.error(line));
+  const tag = newestTag(root, warn);
+  const { version: packageVersion, unreadable } = await readPackageVersion(
+    root,
+    warn,
+  );
   const tagVersion = tag === null ? null : tag.name.replace(/^v/i, "");
   const candidate =
     tagVersion !== null &&
@@ -114,6 +247,7 @@ export async function readCurrentRelease(
     commit: tag?.commit ?? null,
     taggedAt: tag?.at ?? null,
     packageVersion,
+    packageVersionUnreadable: unreadable,
     candidate,
   };
 }
