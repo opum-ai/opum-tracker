@@ -40,6 +40,11 @@ async function run(
       packageVersion: "0.1.0",
       candidate: null,
     }),
+    decisions: async () => ({
+      decisions: [],
+      openQuestions: [],
+      toDos: [],
+    }),
     ...deps,
   });
   return { code, out: sink.captured.out, err: sink.captured.err };
@@ -144,6 +149,61 @@ test("a failed repository-name read prints one line and exits 1 (OTRK-7 item 3)"
   expect(err).toHaveLength(1);
   expect(err[0]).toContain("could not read the repository name");
   expect(err[0]).toContain("EISDIR");
+  expect(err[0]).not.toContain("    at ");
+});
+
+test("--json prints the decisions families alongside the models", async () => {
+  const { code, out } = await run(["--json"], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1", status: "Paused" })]),
+    repositoryName: async () => "opum-tracker",
+    decisions: async () => ({
+      decisions: [
+        {
+          id: "DEC-1",
+          title: "Adopt A",
+          outcome: "A.",
+          status: "accepted",
+        },
+      ],
+      openQuestions: [],
+      toDos: [
+        {
+          id: "OTRK-1",
+          title: "Task OTRK-1",
+          status: "Paused",
+          priority: null,
+          type: null,
+        },
+      ],
+    }),
+  });
+  expect(code).toBe(0);
+  const model = JSON.parse(out[0] ?? "{}") as {
+    decisions: { decisions: { id: string }[]; toDos: { id: string }[] };
+  };
+  expect(model.decisions.decisions[0]?.id).toBe("DEC-1");
+  expect(model.decisions.toDos[0]?.id).toBe("OTRK-1");
+});
+
+test("a failed decisions read prints one line and exits 1", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => "opum-tracker",
+    decisions: async () => {
+      throw new TrackerRecordError(
+        "/repo/.quest/planning.json",
+        "planning.json is not valid JSON",
+      );
+    },
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err[0]).toContain("could not read the decisions");
+  expect(err[0]).toContain("/repo/.quest/planning.json");
   expect(err[0]).not.toContain("    at ");
 });
 

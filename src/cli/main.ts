@@ -6,6 +6,7 @@ import { loadTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
 import { readRepositoryName } from "../application/repository.ts";
 import { readCurrentRelease } from "../application/current-release.ts";
+import { loadDecisions } from "../application/decisions.ts";
 import type { Server, ServerOptions } from "../server/serve.ts";
 import { startServer } from "../server/serve.ts";
 import { VERSION } from "../version.ts";
@@ -24,6 +25,7 @@ export interface CliDeps {
   readonly start?: (options: ServerOptions) => Server;
   readonly repositoryName?: typeof readRepositoryName;
   readonly currentRelease?: typeof readCurrentRelease;
+  readonly decisions?: typeof loadDecisions;
   readonly rootIsDirectory?: (path: string) => Promise<boolean>;
 }
 
@@ -188,6 +190,20 @@ export async function main(
     return 1;
   }
 
+  let decisions: Awaited<ReturnType<typeof loadDecisions>>;
+  try {
+    decisions = await (deps.decisions ?? loadDecisions)(
+      loaded.root,
+      loaded.dataDirectory,
+      loaded.records,
+    );
+  } catch (error) {
+    io.err(
+      `opum-tracker: could not read the decisions: ${formatLoadError(error)}`,
+    );
+    return 1;
+  }
+
   if (parsed.json) {
     io.out(
       JSON.stringify(
@@ -198,6 +214,7 @@ export async function main(
           overview: buildOverview(loaded, repository),
           issues: buildIssueRows(loaded.records),
           release,
+          decisions,
         },
         null,
         2,
@@ -213,6 +230,7 @@ export async function main(
       loaded,
       repository,
       release,
+      decisions,
       ...(parsed.port === undefined ? {} : { port: parsed.port }),
     });
   } catch (error) {
