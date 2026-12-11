@@ -12,7 +12,7 @@ set -euo pipefail
 
 root="${1:-.}"
 
-found="$(find "$root" \( -path "$root/.git" -o -name node_modules \) -prune -o \
+found="$(find "$root" \( -name .git -o -name node_modules \) -prune -o \
   \( -iname '.npmrc' -o -iname 'bunfig.toml' \) -print)"
 
 if [ -n "$found" ]; then

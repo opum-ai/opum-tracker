@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import {
   checkRecordVersion,
+  KNOWN_RECORD_SCHEMA_URIS,
   KNOWN_RECORD_SCHEMA_VERSION,
   UnknownRecordVersionError,
 } from "../src/domain/record-version.ts";
@@ -29,18 +30,57 @@ test("an unknown schemaVersion fails closed and names the value and source", () 
   }
 });
 
-test("an unknown version in a $schema URI fails closed", () => {
-  try {
-    checkRecordVersion({ $schema: "https://example.test/task-v2.json" });
-    throw new Error("expected checkRecordVersion to throw");
-  } catch (error) {
-    const failure = error as UnknownRecordVersionError;
-    expect(failure.source).toBe("$schema");
+test("a string schemaVersion is not the known number", () => {
+  expect(() => checkRecordVersion({ schemaVersion: "1" })).toThrow(
+    UnknownRecordVersionError,
+  );
+});
+
+test("any unknown version token in $schema fails closed (B3)", () => {
+  const uris = [
+    "https://example.test/v2",
+    "https://example.test/task.v2.json",
+    "https://example.test/task-v2.json",
+    "https://example.test/task_v2.json",
+    "https://example.test/task-v2.json#frag",
+    "https://example.test/task.json?v2",
+  ];
+  for (const uri of uris) {
+    expect(() => checkRecordVersion({ $schema: uri })).toThrow(
+      UnknownRecordVersionError,
+    );
   }
 });
 
-test("a $schema URI without a version token is not a version declaration", () => {
+test("a $schema with no version token, or carrying v1, reads as v1", () => {
   expect(() =>
     checkRecordVersion({ $schema: "http://json-schema.org/draft-07/schema#" }),
   ).not.toThrow();
+  expect(() =>
+    checkRecordVersion({ $schema: "https://example.test/task-v1.json" }),
+  ).not.toThrow();
+});
+
+test("a non-string $schema fails closed in the seam (N1)", () => {
+  for (const value of [2, null, true, { url: "x" }, ["x"]]) {
+    expect(() => checkRecordVersion({ $schema: value })).toThrow(
+      UnknownRecordVersionError,
+    );
+  }
+});
+
+test("an injected known URI accepts even with a version token (B3 accept half)", () => {
+  const uri = "https://example.test/task-v2.json";
+  expect(() => checkRecordVersion({ $schema: uri }, [uri])).not.toThrow();
+  // The same URI without the injected list still fails closed: a mutation that
+  // rejects every versioned URI regardless of the known list leaves the
+  // assertion above red.
+  expect(() => checkRecordVersion({ $schema: uri })).toThrow(
+    UnknownRecordVersionError,
+  );
+});
+
+test("no record schema URI is published yet, so the known list is empty", () => {
+  expect(KNOWN_RECORD_SCHEMA_URIS).toEqual([]);
+  expect(KNOWN_RECORD_SCHEMA_VERSION).toBe(1);
 });
