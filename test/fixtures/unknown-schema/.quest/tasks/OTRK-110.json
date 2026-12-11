@@ -1,0 +1,23 @@
+{
+  "id": "OTRK-110",
+  "aliases": [],
+  "title": "Fixture task with an unlisted $schema",
+  "status": "To Do",
+  "description": "A structurally complete record that declares a $schema not on the allow list.",
+  "priority": "high",
+  "type": "feature",
+  "$schema": "https://example.test/schemas/task-v2.json",
+  "acceptanceCriteria": [{ "index": 0, "text": "one criterion", "checked": false }],
+  "definitionOfDone": [],
+  "plan": [],
+  "implementationNotes": [],
+  "comments": [],
+  "labels": ["fixture"],
+  "documentation": [],
+  "dependencies": [],
+  "blockers": [],
+  "gates": [],
+  "gateEvents": [],
+  "createdAt": "2026-12-01T00:00:00.000Z",
+  "updatedAt": "2026-12-02T00:00:00.000Z"
+}
