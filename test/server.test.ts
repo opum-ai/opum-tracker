@@ -15,6 +15,7 @@ const noRelease: CurrentRelease = {
   taggedAt: null,
   packageVersion: null,
   candidate: null,
+  packageVersionUnreadable: false,
 };
 
 function loaded(records: readonly LoadedRecord[]) {
@@ -66,6 +67,7 @@ test("the served page carries the Current release tab", async () => {
     taggedAt: "2026-12-01T00:00:00+00:00",
     packageVersion: "0.1.0",
     candidate: null,
+    packageVersionUnreadable: false,
   })(request());
   const body = await response.text();
   expect(body).toContain(">Current release<");
