@@ -98,10 +98,42 @@ test("a missing planning.json is an empty family, not an error (AC6)", async () 
   expect(loaded.decisions).toEqual([]);
 });
 
-test("planning.json with no decisions key is an empty family", async () => {
+test("a present planning.json missing the decisions key fails closed, naming the key (RULING B)", async () => {
   const root = await newRoot();
-  await writePlanning(root, ".quest", { milestones: [] });
-  expect((await load(root)).decisions).toEqual([]);
+  const file = await writePlanning(root, ".quest", { milestones: [] });
+  try {
+    await load(root);
+    throw new Error("expected loadDecisions to reject");
+  } catch (error) {
+    expect(error).toBeInstanceOf(TrackerRecordError);
+    const failure = error as TrackerRecordError;
+    expect(failure.file).toBe(file);
+    expect(failure.message).toContain('"decisions"');
+    expect(failure.message).toContain("required");
+  }
+});
+
+test("decisions must be an array: null, an object or a string fails closed; [] is the empty family", async () => {
+  for (const decisions of [null, {}, "x"]) {
+    const root = await newRoot();
+    const file = await writePlanning(root, ".quest", { decisions });
+    try {
+      await load(root);
+      throw new Error("expected loadDecisions to reject");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TrackerRecordError);
+      const failure = error as TrackerRecordError;
+      expect(failure.file).toBe(file);
+      expect(failure.message).toContain("decisions is not an array");
+    }
+  }
+
+  const empty = await newRoot();
+  await writePlanning(empty, ".quest", {
+    schemaVersion: 1,
+    decisions: [],
+  });
+  expect((await load(empty)).decisions).toEqual([]);
 });
 
 test("malformed planning.json fails closed, naming the file (AC9)", async () => {
@@ -299,13 +331,13 @@ test("a questions path that is a file fails closed, not as an absent family (N3)
   const root = await newRoot();
   await mkdir(join(root, ".quest"), { recursive: true });
   await writeFile(join(root, ".quest", "questions"), "not a directory");
-  expect(load(root)).rejects.toThrow(/ENOTDIR/);
+  await expect(load(root)).rejects.toThrow(/ENOTDIR/);
 });
 
 test("a data directory that is a file fails closed, not as an absent family (N3)", async () => {
   const root = await newRoot();
   await writeFile(join(root, ".quest"), "not a directory");
-  expect(load(root, [], ".quest")).rejects.toThrow(/ENOTDIR/);
+  await expect(load(root, [], ".quest")).rejects.toThrow(/ENOTDIR/);
 });
 
 test("the families are read from the active data directory, here .opum/tasks (AC1)", async () => {
