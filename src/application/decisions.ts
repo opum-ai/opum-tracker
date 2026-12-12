@@ -166,7 +166,14 @@ async function readPlanning(
   if (document === null) return [];
   const { file, value } = document;
   const raw = value.decisions;
-  if (raw === undefined) return [];
+  if (raw === undefined) {
+    // RULING B: a PRESENT planning.json without its required decisions key is
+    // malformed; only an ABSENT file is the empty family.
+    throw new TrackerRecordError(
+      file,
+      'planning.json is missing the required "decisions" key',
+    );
+  }
   if (!Array.isArray(raw)) {
     throw new TrackerRecordError(
       file,

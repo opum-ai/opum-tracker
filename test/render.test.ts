@@ -284,8 +284,9 @@ test("milestone values are escaped", () => {
 });
 
 test("every milestone field isolates hostile bidi and C1 controls (B1)", () => {
-  const hostile = "‮\u009B";
-  const escaped = "&#x202E;&#x9B;";
+  // RLO, C1 CSI, and an unbalanced LRI/RLI/FSI run (three openers, no PDI).
+  const hostile = "‮\u009B⁦⁧⁨";
+  const escaped = "&#x202E;&#x9B;&#x2066;&#x2067;&#x2068;";
   const html = page([], "legacy", noRelease, noDecisions, {
     milestones: [
       {
@@ -300,15 +301,25 @@ test("every milestone field isolates hostile bidi and C1 controls (B1)", () => {
             status: `t-status${hostile}`,
             missing: false,
           },
+          {
+            id: `OTRK-99${hostile}`,
+            title: null,
+            status: null,
+            missing: true,
+          },
         ],
       },
     ],
   });
   expect(html).not.toContain("‮");
   expect(html).not.toContain("\u009B");
+  expect(html).not.toContain("⁦");
+  expect(html).not.toContain("⁧");
+  expect(html).not.toContain("⁨");
   // Each value is its own isolated element: the id in <code> (isolated by
   // CSS), every other field in <bdi>, with the linked task's status and title
-  // separate so a bidi control in one cannot reverse the other.
+  // separate so a bidi control in one cannot reverse the other; a missing
+  // task's id is isolated in <bdi> too.
   expect(html).toContain(`<code>M-1${escaped}</code>`);
   expect(html).toContain(`<bdi>title${escaped}</bdi>`);
   expect(html).toContain(
@@ -318,6 +329,7 @@ test("every milestone field isolates hostile bidi and C1 controls (B1)", () => {
   expect(html).toContain(`<code>OTRK-1${escaped}</code>`);
   expect(html).toContain(`<bdi>t-status${escaped}</bdi>`);
   expect(html).toContain(`<bdi>t-title${escaped}</bdi>`);
+  expect(html).toContain(`missing task <bdi>OTRK-99${escaped}</bdi>`);
 });
 
 test("the page carries no Milestones or Performance tab yet", () => {

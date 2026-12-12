@@ -69,9 +69,9 @@ function planTasks(
 
 /**
  * Reads planning.json `.milestones[]` and resolves each taskId against the
- * already-loaded records. A missing planning.json or a missing `milestones`
- * key is an empty list; a malformed entry fails closed naming the file, as the
- * Decisions tab does.
+ * already-loaded records. An absent planning.json is an empty list; a PRESENT
+ * file without its required `milestones` key fails closed naming the key, and
+ * a malformed entry fails closed naming the file, as the Decisions tab does.
  */
 export async function loadPlanner(
   root: string,
