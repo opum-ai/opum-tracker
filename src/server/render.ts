@@ -6,6 +6,7 @@ import {
   statusToken,
   visibleLabels,
 } from "../application/issues.ts";
+import type { CurrentRelease } from "../application/current-release.ts";
 import type { OverviewModel } from "../application/overview.ts";
 
 /** Escape every record-derived value before it reaches the page (criterion 12). */
@@ -91,6 +92,39 @@ function renderLabels(overview: OverviewModel): string {
   return `<ul class="labels">\n${items}\n</ul>`;
 }
 
+/**
+ * OTRK-5 / ruling 3: the newest git tag is the current release; a differing
+ * package.json version is the candidate; no tag is a valid empty state.
+ * Milestones are deliberately absent -- they belong to the Planner.
+ */
+function renderRelease(release: CurrentRelease): string {
+  const version = release.packageVersionUnreadable
+    ? "unreadable"
+    : release.packageVersion;
+  if (release.tag === null) {
+    // N5: the package version is page text; isolate it like every other value.
+    const packageVersion =
+      version === null
+        ? ""
+        : `<p class="muted">package.json version: <code>${escapeHtml(version)}</code></p>`;
+    return `<p class="empty">No release recorded.</p>${packageVersion}`;
+  }
+  const rows: string[] = [
+    `<div><dt>Tag</dt><dd><code>${escapeHtml(release.tag)}</code></dd></div>`,
+    `<div><dt>Commit</dt><dd><code>${escapeHtml(release.commit ?? "—")}</code></dd></div>`,
+    `<div><dt>Tagged</dt><dd>${escapeHtml(release.taggedAt ?? "—")}</dd></div>`,
+    `<div><dt>package.json</dt><dd>${
+      version === null ? "—" : `<code>${escapeHtml(version)}</code>`
+    }</dd></div>`,
+  ];
+  if (release.candidate !== null) {
+    rows.push(
+      `<div><dt>Candidate</dt><dd><code>${escapeHtml(release.candidate)}</code></dd></div>`,
+    );
+  }
+  return `<dl class="release">\n  ${rows.join("\n  ")}\n</dl>`;
+}
+
 function renderIssueRow(row: IssueRow, index: number): string {
   const chips = visibleLabels(row)
     .map((label) => `<span class="chip">${escapeHtml(label)}</span>`)
@@ -149,7 +183,8 @@ export const clientScript = `
 (function () {
   var views = {
     overview: document.getElementById('view-overview'),
-    issues: document.getElementById('view-issues')
+    issues: document.getElementById('view-issues'),
+    release: document.getElementById('view-release')
   };
   var navButtons = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
   function show(name) {
@@ -222,11 +257,13 @@ export function inlineScriptHash(): string {
 export interface PageInput {
   readonly overview: OverviewModel;
   readonly issues: readonly IssueRow[];
+  readonly release: CurrentRelease;
 }
 
-/** One self-contained read-only page with the Overview and Issues tabs. */
+/** One self-contained read-only page with the Overview, Issues and Current
+ * release tabs. */
 export function renderPage(input: PageInput): string {
-  const { overview, issues } = input;
+  const { overview, issues, release } = input;
   const repository = escapeHtml(overview.repository);
   const banner = overview.conflict
     ? `<div class="banner" role="status">${escapeHtml(BOTH_PRESENT_READ_NOTICE)}</div>`
@@ -255,6 +292,10 @@ h2 { font-size: 16px; margin: 24px 0 8px; }
 .tiles div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .tiles dt { font-size: 12px; color: var(--muted); }
 .tiles dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; }
+.release { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.release div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.release dt { font-size: 12px; color: var(--muted); }
+.release dd { margin: 2px 0 0; font-weight: 600; }
 .progress .bar { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; }
 .progress .bar span { display: block; height: 100%; background: var(--accent); }
 .progress p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
@@ -262,8 +303,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 td.num { font-variant-numeric: tabular-nums; }
-td, h1 { unicode-bidi: isolate; }
-code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+td, dd, h1 { unicode-bidi: isolate; }
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; unicode-bidi: isolate; }
 .chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
 .pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
 .pill.sec { background: #fbe3d6; color: #7a2e00; }
@@ -287,6 +328,7 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
   <nav>
     <button type="button" data-view="overview" aria-selected="true">Overview</button>
     <button type="button" data-view="issues" aria-selected="false">Issues</button>
+    <button type="button" data-view="release" aria-selected="false">Current release</button>
   </nav>
 </header>
 <main>
@@ -302,6 +344,10 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
   <section id="view-issues" class="view" hidden>
     <h2>Issues</h2>
     ${renderIssues(issues)}
+  </section>
+  <section id="view-release" class="view" hidden>
+    <h2>Current release</h2>
+    ${renderRelease(release)}
   </section>
 </main>
 <script>${clientScript}</script>

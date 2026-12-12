@@ -2,14 +2,26 @@ import { expect, test } from "bun:test";
 
 import { buildIssueRows } from "../src/application/issues.ts";
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
+import type { CurrentRelease } from "../src/application/current-release.ts";
 import { buildOverview } from "../src/application/overview.ts";
 import { BOTH_PRESENT_READ_NOTICE } from "../src/domain/data-directory.ts";
 import { escapeHtml, renderPage } from "../src/server/render.ts";
 import { record } from "./helpers/records.ts";
 
+const noRelease: CurrentRelease = {
+  tag: null,
+  tagVersion: null,
+  commit: null,
+  taggedAt: null,
+  packageVersion: null,
+  candidate: null,
+  packageVersionUnreadable: false,
+};
+
 function page(
   records: readonly LoadedRecord[],
   kind: "new" | "legacy" | "both" | "none" = "legacy",
+  release: CurrentRelease = noRelease,
 ): string {
   const loaded = {
     root: "/repo",
@@ -20,13 +32,15 @@ function page(
   return renderPage({
     overview: buildOverview(loaded, "opum-tracker"),
     issues: buildIssueRows(records),
+    release,
   });
 }
 
-test("the page has both tabs, the repository and the data directory", () => {
+test("the page has the Overview, Issues and Current release tabs, the repository and the data directory", () => {
   const html = page([record({ id: "OTRK-1", title: "First task" })]);
   expect(html).toContain(">Overview<");
   expect(html).toContain(">Issues<");
+  expect(html).toContain(">Current release<");
   expect(html).toContain("opum-tracker");
   expect(html).toContain(".quest");
   expect(html).toContain("OTRK-1");
@@ -106,17 +120,82 @@ test("the Issues table has the Location and Updated columns (AC7/8)", () => {
   expect(html).toContain("completed");
 });
 
-test("the page carries no decisions, planner, performance or release content (AC6)", () => {
+test("the page carries no decisions, planner, performance or milestone content (AC6)", () => {
   const html = page([record({ id: "OTRK-1" })]);
   for (const absent of [
     ">Decisions<",
     ">Planner<",
     ">Performance<",
-    ">Current release<",
     ">Milestones<",
   ]) {
     expect(html).not.toContain(absent);
   }
+});
+
+test("the Current release tab shows the tag, commit and tag date (AC1/AC2)", () => {
+  const html = page([], "legacy", {
+    tag: "v0.1.0",
+    tagVersion: "0.1.0",
+    commit: "abc1234",
+    taggedAt: "2026-12-01T00:00:00+00:00",
+    packageVersion: "0.1.0",
+    candidate: null,
+    packageVersionUnreadable: false,
+  });
+  expect(html).toContain("<dt>Tag</dt>");
+  expect(html).toContain("v0.1.0");
+  expect(html).toContain("abc1234");
+  expect(html).toContain("2026-12-01");
+  expect(html).not.toContain("No release recorded.");
+  expect(html).not.toContain("<dt>Candidate</dt>");
+});
+
+test("a differing package version is shown as the candidate (AC3)", () => {
+  const html = page([], "legacy", {
+    tag: "v0.1.0",
+    tagVersion: "0.1.0",
+    commit: "abc1234",
+    taggedAt: "2026-12-01T00:00:00+00:00",
+    packageVersion: "0.2.0",
+    candidate: "0.2.0",
+    packageVersionUnreadable: false,
+  });
+  expect(html).toContain("<dt>Candidate</dt>");
+  expect(html).toContain("0.2.0");
+});
+
+test("no tag is a valid empty state saying no release recorded (AC4)", () => {
+  const html = page([], "legacy", {
+    ...noRelease,
+    packageVersion: "0.1.0",
+  });
+  expect(html.toLowerCase()).toContain("no release recorded");
+  expect(html).not.toContain("<dt>Tag</dt>");
+});
+
+test("an unreadable package.json renders as unreadable (N6)", () => {
+  const html = page([], "legacy", {
+    ...noRelease,
+    packageVersionUnreadable: true,
+  });
+  expect(html).toContain("package.json version: <code>unreadable</code>");
+});
+
+test("release values are escaped like every other value (AC5)", () => {
+  const html = page([], "legacy", {
+    tag: `<script>alert(1)</script>`,
+    tagVersion: `<script>alert(1)</script>`,
+    commit: `abc‮123`,
+    taggedAt: `2026-12-01\u009b`,
+    packageVersion: `1.0.0"&`,
+    candidate: `1.0.0"&`,
+    packageVersionUnreadable: false,
+  });
+  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(html).toContain("&#x202E;");
+  expect(html).toContain("&#x9B;");
+  expect(html).toContain("1.0.0&quot;&amp;");
+  expect(html).not.toContain("<script>alert(1)</script>");
 });
 
 test("search fields are separate data attributes, not one joined haystack (AC10)", () => {

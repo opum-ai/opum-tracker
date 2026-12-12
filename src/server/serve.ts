@@ -1,3 +1,4 @@
+import type { CurrentRelease } from "../application/current-release.ts";
 import { buildIssueRows } from "../application/issues.ts";
 import type { LoadedTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
@@ -31,10 +32,12 @@ export function createHandler(
   loaded: LoadedTracker,
   repository: string,
   port: number,
+  release: CurrentRelease,
 ): (request: Request) => Response {
   const html = renderPage({
     overview: buildOverview(loaded, repository),
     issues: buildIssueRows(loaded.records),
+    release,
   });
   const contentSecurityPolicy = [
     "default-src 'none'",
@@ -67,6 +70,7 @@ export function createHandler(
 export interface ServerOptions {
   readonly loaded: LoadedTracker;
   readonly repository: string;
+  readonly release: CurrentRelease;
   /** 0 (the default) asks the OS for a free port. */
   readonly port?: number;
 }
@@ -92,7 +96,12 @@ export function startServer(options: ServerOptions): Server {
   if (port === undefined) {
     throw new Error("Bun did not report the bound port");
   }
-  handler = createHandler(options.loaded, options.repository, port);
+  handler = createHandler(
+    options.loaded,
+    options.repository,
+    port,
+    options.release,
+  );
   return {
     url: server.url,
     port,

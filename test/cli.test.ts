@@ -31,7 +31,18 @@ async function run(
   deps: Parameters<typeof main>[2] = {},
 ): Promise<Captured> {
   const sink = io();
-  const code = await main(argv, sink.io, deps);
+  const code = await main(argv, sink.io, {
+    currentRelease: async () => ({
+      tag: null,
+      tagVersion: null,
+      commit: null,
+      taggedAt: null,
+      packageVersion: "0.1.0",
+      candidate: null,
+      packageVersionUnreadable: false,
+    }),
+    ...deps,
+  });
   return { code, out: sink.captured.out, err: sink.captured.err };
 }
 
@@ -92,6 +103,51 @@ test("--json prints the models without serving", async () => {
   expect(model.repository).toBe("opum-tracker");
   expect(model.overview.counts.total).toBe(1);
   expect(model.issues[0]?.id).toBe("OTRK-1");
+});
+
+test("--json prints the release alongside the models", async () => {
+  const { code, out } = await run(["--json"], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => "opum-tracker",
+    currentRelease: async () => ({
+      tag: "v0.1.0",
+      tagVersion: "0.1.0",
+      commit: "abc1234",
+      taggedAt: "2026-12-01T00:00:00+00:00",
+      packageVersion: "0.2.0",
+      candidate: "0.2.0",
+      packageVersionUnreadable: false,
+    }),
+  });
+  expect(code).toBe(0);
+  const model = JSON.parse(out[0] ?? "{}") as {
+    release: { tag: string; candidate: string };
+  };
+  expect(model.release.tag).toBe("v0.1.0");
+  expect(model.release.candidate).toBe("0.2.0");
+});
+
+test("a failed release read prints one line and exits 1", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => "opum-tracker",
+    currentRelease: async () => {
+      const error = new Error(
+        "EACCES: permission denied",
+      ) as NodeJS.ErrnoException;
+      error.code = "EACCES";
+      throw error;
+    },
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err[0]).toContain("could not read the current release");
+  expect(err[0]).toContain("EACCES");
+  expect(err[0]).not.toContain("    at ");
 });
 
 test("serving returns null (keep the process alive) and prints the URL", async () => {

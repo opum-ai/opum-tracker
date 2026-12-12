@@ -35,11 +35,13 @@ class StubElement {
 
 class StubDocument {
   private readonly byId = new Map<string, StubElement>();
+  readonly nav: readonly StubElement[];
 
   constructor(private readonly rows: readonly StubElement[]) {
     for (const id of [
       "view-overview",
       "view-issues",
+      "view-release",
       "q",
       "status",
       "sec",
@@ -50,6 +52,11 @@ class StubDocument {
     }
     const status = this.byId.get("status");
     if (status !== undefined) status.value = "open";
+    this.nav = [
+      new StubElement({ view: "overview" }),
+      new StubElement({ view: "issues" }),
+      new StubElement({ view: "release" }),
+    ];
   }
 
   getElementById(id: string): StubElement | null {
@@ -57,12 +64,7 @@ class StubDocument {
   }
 
   querySelectorAll(selector: string): readonly StubElement[] {
-    if (selector === "[data-view]") {
-      return [
-        new StubElement({ view: "overview" }),
-        new StubElement({ view: "issues" }),
-      ];
-    }
+    if (selector === "[data-view]") return this.nav;
     if (selector === "#issues-table tbody tr[data-id]") return this.rows;
     return [];
   }
@@ -101,6 +103,12 @@ function runClient(rows: readonly StubElement[]) {
     sec: get("sec"),
     more: get("more"),
     count: get("count"),
+    view: (name: string) => get(`view-${name}`),
+    button: (name: string) => {
+      const button = document.nav.find((entry) => entry.dataset.view === name);
+      if (button === undefined) throw new Error(`missing ${name} button`);
+      return button;
+    },
     search(value: string) {
       q.value = value;
       q.fire("input");
@@ -179,4 +187,15 @@ test("100 rows are shown, and 200 more per action", () => {
   client.more.fire("click");
   expect(rows.every((entry) => entry.hidden === false)).toBe(true);
   expect(client.more.hidden).toBe(true);
+});
+
+test("the nav switches to the Current release view (N7)", () => {
+  const client = runClient([row({ id: "OTRK-1", title: "a" })]);
+  expect(client.view("overview").hidden).toBe(false);
+  expect(client.view("release").hidden).toBe(true);
+  client.button("release").fire("click");
+  expect(client.view("overview").hidden).toBe(true);
+  expect(client.view("issues").hidden).toBe(true);
+  expect(client.view("release").hidden).toBe(false);
+  expect(client.button("release").attributes.get("aria-selected")).toBe("true");
 });
