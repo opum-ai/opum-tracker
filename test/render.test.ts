@@ -230,7 +230,7 @@ test("the Planner tab shows a milestone and its linked tasks in file order (AC2/
   expect(html).toContain("<h2>Planner</h2>");
   expect(html).toContain("M-1");
   expect(html).toContain("First milestone");
-  expect(html).toContain('<span class="pill status">open</span>');
+  expect(html).toContain('<span class="pill status"><bdi>open</bdi></span>');
   expect(html).toContain("Ship the first slice.");
   const second = html.indexOf("OTRK-2");
   const first = html.indexOf("OTRK-1");
@@ -250,7 +250,7 @@ test("a taskId that resolves to no record is named and does not fail the page (A
       },
     ],
   });
-  expect(html).toContain("missing task OTRK-99");
+  expect(html).toContain("missing task <bdi>OTRK-99</bdi>");
 });
 
 test("an empty milestone list renders the first-class empty state (AC5)", () => {
@@ -283,8 +283,46 @@ test("milestone values are escaped", () => {
   expect(html).not.toContain("<script>alert(1)</script>");
 });
 
-test("the page carries no performance content yet", () => {
+test("every milestone field isolates hostile bidi and C1 controls (B1)", () => {
+  const hostile = "‮\u009B";
+  const escaped = "&#x202E;&#x9B;";
+  const html = page([], "legacy", noRelease, noDecisions, {
+    milestones: [
+      {
+        id: `M-1${hostile}`,
+        title: `title${hostile}`,
+        status: `open${hostile}`,
+        description: `desc${hostile}`,
+        tasks: [
+          {
+            id: `OTRK-1${hostile}`,
+            title: `t-title${hostile}`,
+            status: `t-status${hostile}`,
+            missing: false,
+          },
+        ],
+      },
+    ],
+  });
+  expect(html).not.toContain("‮");
+  expect(html).not.toContain("\u009B");
+  // Each value is its own isolated element: the id in <code> (isolated by
+  // CSS), every other field in <bdi>, with the linked task's status and title
+  // separate so a bidi control in one cannot reverse the other.
+  expect(html).toContain(`<code>M-1${escaped}</code>`);
+  expect(html).toContain(`<bdi>title${escaped}</bdi>`);
+  expect(html).toContain(
+    `<span class="pill status"><bdi>open${escaped}</bdi></span>`,
+  );
+  expect(html).toContain(`<bdi>desc${escaped}</bdi>`);
+  expect(html).toContain(`<code>OTRK-1${escaped}</code>`);
+  expect(html).toContain(`<bdi>t-status${escaped}</bdi>`);
+  expect(html).toContain(`<bdi>t-title${escaped}</bdi>`);
+});
+
+test("the page carries no Milestones or Performance tab yet", () => {
   const html = page([record({ id: "OTRK-1" })]);
+  expect(html).not.toContain(">Milestones<");
   expect(html).not.toContain(">Performance<");
 });
 

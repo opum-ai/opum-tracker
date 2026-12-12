@@ -210,10 +210,12 @@ function renderPlanner(planner: LoadedPlanner): string {
   }
   return planner.milestones
     .map((milestone) => {
+      // Every record-derived value gets its own <bdi>: a U+202E in one field
+      // cannot reverse a neighbouring field (B1).
       const description =
         milestone.description === null
           ? ""
-          : `<p class="milestone-description">${escapeHtml(milestone.description)}</p>`;
+          : `<p class="milestone-description"><bdi>${escapeHtml(milestone.description)}</bdi></p>`;
       const tasks =
         milestone.tasks.length === 0
           ? `<p class="empty">No linked tasks.</p>`
@@ -221,14 +223,15 @@ function renderPlanner(planner: LoadedPlanner): string {
 ${milestone.tasks
   .map((task) =>
     task.missing
-      ? `<li class="missing">missing task ${escapeHtml(task.id)}</li>`
-      : `<li><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.status ?? "—")}${task.title === null ? "" : ` · ${escapeHtml(task.title)}`}</li>`,
+      ? `<li class="missing">missing task <bdi>${escapeHtml(task.id)}</bdi></li>`
+      : `<li><code>${escapeHtml(task.id)}</code>
+    <bdi>${escapeHtml(task.status ?? "—")}</bdi>${task.title === null ? "" : ` · <bdi>${escapeHtml(task.title)}</bdi>`}</li>`,
   )
   .join("\n")}
 </ul>`;
       return `<article class="milestone">
-  <h3><code>${escapeHtml(milestone.id)}</code> ${escapeHtml(milestone.title)}</h3>
-  <p><span class="pill status">${escapeHtml(milestone.status)}</span></p>
+  <h3><code>${escapeHtml(milestone.id)}</code> <bdi>${escapeHtml(milestone.title)}</bdi></h3>
+  <p><span class="pill status"><bdi>${escapeHtml(milestone.status)}</bdi></span></p>
   ${description}
   ${tasks}
 </article>`;

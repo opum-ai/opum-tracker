@@ -84,7 +84,14 @@ export async function loadPlanner(
   if (document === null) return { milestones: [] };
   const { file, value } = document;
   const raw = value.milestones;
-  if (raw === undefined) return { milestones: [] };
+  if (raw === undefined) {
+    // RULING B for this family: a PRESENT planning.json without its required
+    // milestones key is malformed; only an absent file is the empty family.
+    throw new TrackerRecordError(
+      file,
+      'planning.json is missing the required "milestones" key',
+    );
+  }
   if (!Array.isArray(raw)) {
     throw new TrackerRecordError(
       file,

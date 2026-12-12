@@ -112,11 +112,52 @@ test("an empty milestones array is the first-class empty state (AC5)", async () 
   expect((await load(root)).milestones).toEqual([]);
 });
 
-test("an absent planning.json or milestones key is an empty list, not an error", async () => {
+test("an absent planning.json is an empty list, not an error (AC6)", async () => {
   expect((await load(await newRoot())).milestones).toEqual([]);
+});
+
+test("a present planning.json missing the milestones key fails closed, naming the key (RULING B)", async () => {
   const root = await newRoot();
-  await writePlanning(root, ".quest", { decisions: [] });
-  expect((await load(root)).milestones).toEqual([]);
+  const file = await writePlanning(root, ".quest", { decisions: [] });
+  try {
+    await load(root);
+    throw new Error("expected loadPlanner to reject");
+  } catch (error) {
+    expect(error).toBeInstanceOf(TrackerRecordError);
+    const failure = error as TrackerRecordError;
+    expect(failure.file).toBe(file);
+    expect(failure.message).toContain('"milestones"');
+    expect(failure.message).toContain("required");
+  }
+});
+
+test("a non-array, non-string or empty taskId fails closed, naming the entry", async () => {
+  for (const taskIds of ["OTRK-1", [1], [""]]) {
+    const root = await newRoot();
+    const file = await writePlanning(root, ".quest", {
+      milestones: [milestone({ taskIds })],
+    });
+    try {
+      await load(root);
+      throw new Error("expected loadPlanner to reject");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TrackerRecordError);
+      expect((error as TrackerRecordError).file).toBe(file);
+      expect((error as TrackerRecordError).message).toContain("milestones[0]");
+    }
+  }
+});
+
+test("duplicate taskIds stay rendered, not collapsed (parity with Decisions)", async () => {
+  const root = await newRoot();
+  await writePlanning(root, ".quest", {
+    milestones: [milestone({ taskIds: ["OTRK-1", "OTRK-1"] })],
+  });
+  const loaded = await load(root, [record({ id: "OTRK-1" })]);
+  expect(loaded.milestones[0]?.tasks.map((task) => task.id)).toEqual([
+    "OTRK-1",
+    "OTRK-1",
+  ]);
 });
 
 test("a malformed milestone names its index and file (AC6)", async () => {
