@@ -3,12 +3,52 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readCurrentRelease } from "../src/application/current-release.ts";
+import {
+  gitEnvironment,
+  readCurrentRelease,
+} from "../src/application/current-release.ts";
 
 const roots: string[] = [];
 afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true });
 });
+
+const REDIRECTING_GIT_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+];
+
+/**
+ * B2: the helpers must not inherit a hook's GIT_DIR/GIT_INDEX_FILE, or this
+ * suite would init, commit and tag inside the REAL repository.
+ */
+function cleanEnvironment(
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      REDIRECTING_GIT_VARIABLES.includes(name) ||
+      name.startsWith("GIT_CONFIG_KEY_") ||
+      name.startsWith("GIT_CONFIG_VALUE_")
+    ) {
+      continue;
+    }
+    environment[name] = value;
+  }
+  return { ...environment, ...extra };
+}
 
 function git(
   dir: string,
@@ -16,7 +56,7 @@ function git(
   env: Record<string, string> = {},
 ): void {
   const result = Bun.spawnSync(["git", "-C", dir, ...args], {
-    env: { ...process.env, ...env },
+    env: cleanEnvironment(env),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -60,6 +100,7 @@ function revParse(dir: string, ref: string): string {
   const result = Bun.spawnSync(
     ["git", "-C", dir, "rev-parse", "--short", ref],
     {
+      env: cleanEnvironment(),
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -69,6 +110,66 @@ function revParse(dir: string, ref: string): string {
   }
   return result.stdout.toString().trim();
 }
+
+test("the child environment strips config and index redirection (B1/B2)", () => {
+  const environment = gitEnvironment({
+    PATH: "/bin",
+    GIT_INDEX_FILE: "/elsewhere/index",
+    GIT_OBJECT_DIRECTORY: "/elsewhere/objects",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "/elsewhere/alt",
+    GIT_NAMESPACE: "ns",
+    GIT_COMMON_DIR: "/elsewhere",
+    GIT_PREFIX: "sub/",
+    GIT_CEILING_DIRECTORIES: "/elsewhere",
+    GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
+    GIT_CONFIG_PARAMETERS: "'x.y=z'",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "x.y",
+    GIT_CONFIG_VALUE_0: "z",
+  });
+  for (const name of [
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+  ]) {
+    expect(environment[name]).toBeUndefined();
+  }
+  expect(environment.PATH).toBe("/bin");
+  expect(environment.GIT_NO_LAZY_FETCH).toBe("1");
+  expect(environment.GIT_TERMINAL_PROMPT).toBe("0");
+});
+
+test("an inherited GIT_DIR/GIT_WORK_TREE cannot redirect the tag read (B1)", async () => {
+  const dir = await newRepo();
+  tag(dir, "v0.1.0", "2026-12-01T00:00:00Z");
+  const other = await newRepo();
+  tag(other, "v9.9.9", "2026-12-01T00:00:00Z");
+
+  const previousDirectory = process.env.GIT_DIR;
+  const previousWorkTree = process.env.GIT_WORK_TREE;
+  process.env.GIT_DIR = join(other, ".git");
+  process.env.GIT_WORK_TREE = dir;
+  try {
+    const release = await readCurrentRelease(dir, { warn: () => {} });
+    // The positive control: without the strip this reads v9.9.9.
+    expect(release.tag).toBe("v0.1.0");
+    expect(release.tag).not.toBe("v9.9.9");
+  } finally {
+    if (previousDirectory === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previousDirectory;
+    if (previousWorkTree === undefined) delete process.env.GIT_WORK_TREE;
+    else process.env.GIT_WORK_TREE = previousWorkTree;
+  }
+});
 
 test("one tag defines the release, with its commit and date", async () => {
   const dir = await newRepo();

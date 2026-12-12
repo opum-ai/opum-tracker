@@ -74,12 +74,34 @@ const REDIRECTING_GIT_VARIABLES = new Set([
   "GIT_PREFIX",
   "GIT_CEILING_DIRECTORIES",
   "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
 ]);
 
-function gitEnvironment(): Record<string, string> {
+/** `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` are the same redirect by pair. */
+const REDIRECTING_GIT_PREFIXES = [
+  "GIT_CONFIG_KEY_",
+  "GIT_CONFIG_VALUE_",
+] as const;
+
+function isRedirecting(name: string): boolean {
+  return (
+    REDIRECTING_GIT_VARIABLES.has(name) ||
+    REDIRECTING_GIT_PREFIXES.some((prefix) => name.startsWith(prefix))
+  );
+}
+
+/**
+ * The child environment, built per call so an inherited GIT_DIR or
+ * GIT_WORK_TREE cannot override `-C root` (B1). Exported so a test can inject
+ * a source environment and prove the strip.
+ */
+export function gitEnvironment(
+  source: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const environment: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined && !REDIRECTING_GIT_VARIABLES.has(name)) {
+  for (const [name, value] of Object.entries(source)) {
+    if (value !== undefined && !isRedirecting(name)) {
       environment[name] = value;
     }
   }
@@ -88,8 +110,6 @@ function gitEnvironment(): Record<string, string> {
   environment.GIT_TERMINAL_PROMPT = "0";
   return environment;
 }
-
-const GIT_ENVIRONMENT = gitEnvironment();
 
 /** Collapse to one line and cap it, so a warning never spills or floods. */
 function oneLine(value: string): string {
@@ -104,7 +124,7 @@ function runGit(root: string, args: readonly string[]): GitOrError {
     const result = Bun.spawnSync(["git", "-C", root, ...args], {
       stdout: "pipe",
       stderr: "pipe",
-      env: GIT_ENVIRONMENT,
+      env: gitEnvironment(),
     });
     return {
       exitCode: result.exitCode,
