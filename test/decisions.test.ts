@@ -98,10 +98,19 @@ test("a missing planning.json is an empty family, not an error (AC6)", async () 
   expect(loaded.decisions).toEqual([]);
 });
 
-test("planning.json with no decisions key is an empty family", async () => {
+test("a present planning.json missing the decisions key fails closed, naming the key (RULING B)", async () => {
   const root = await newRoot();
-  await writePlanning(root, ".quest", { milestones: [] });
-  expect((await load(root)).decisions).toEqual([]);
+  const file = await writePlanning(root, ".quest", { milestones: [] });
+  try {
+    await load(root);
+    throw new Error("expected loadDecisions to reject");
+  } catch (error) {
+    expect(error).toBeInstanceOf(TrackerRecordError);
+    const failure = error as TrackerRecordError;
+    expect(failure.file).toBe(file);
+    expect(failure.message).toContain('"decisions"');
+    expect(failure.message).toContain("required");
+  }
 });
 
 test("malformed planning.json fails closed, naming the file (AC9)", async () => {
