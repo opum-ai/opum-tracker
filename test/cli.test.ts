@@ -46,6 +46,7 @@ async function run(
       openQuestions: [],
       toDos: [],
     }),
+    planner: async () => ({ milestones: [] }),
     ...deps,
   });
   return { code, out: sink.captured.out, err: sink.captured.err };
@@ -187,6 +188,59 @@ test("--json prints the decisions families alongside the models", async () => {
   };
   expect(model.decisions.decisions[0]?.id).toBe("DEC-1");
   expect(model.decisions.toDos[0]?.id).toBe("OTRK-1");
+});
+
+test("--json prints the Planner milestones", async () => {
+  const { code, out } = await run(["--json"], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1", status: "Done" })]),
+    repositoryName: async () => "opum-tracker",
+    planner: async () => ({
+      milestones: [
+        {
+          id: "M-1",
+          title: "First",
+          status: "open",
+          description: null,
+          tasks: [
+            {
+              id: "OTRK-1",
+              title: "Task OTRK-1",
+              status: "Done",
+              missing: false,
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  expect(code).toBe(0);
+  const model = JSON.parse(out[0] ?? "{}") as {
+    planner: { milestones: { id: string; tasks: { id: string }[] }[] };
+  };
+  expect(model.planner.milestones[0]?.id).toBe("M-1");
+  expect(model.planner.milestones[0]?.tasks[0]?.id).toBe("OTRK-1");
+});
+
+test("a failed planner read prints one line and exits 1", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => "opum-tracker",
+    planner: async () => {
+      throw new TrackerRecordError(
+        "/repo/.quest/planning.json",
+        "planning.json milestones[0] does not match the known milestone schema",
+      );
+    },
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err[0]).toContain("could not read the planner");
+  expect(err[0]).toContain("/repo/.quest/planning.json");
+  expect(err[0]).not.toContain("    at ");
 });
 
 test("a failed decisions read prints one line and exits 1", async () => {
