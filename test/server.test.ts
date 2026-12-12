@@ -5,6 +5,7 @@ import type { LoadedRecord } from "../src/application/load-tracker.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
 import { clientScript, inlineScriptHash } from "../src/server/render.ts";
 import { createHandler, startServer } from "../src/server/serve.ts";
+import { noDecisions } from "./helpers/decisions.ts";
 import { record } from "./helpers/records.ts";
 
 const noRelease: CurrentRelease = {
@@ -31,7 +32,13 @@ function handler(
   port = 1234,
   release: CurrentRelease = noRelease,
 ) {
-  return createHandler(loaded(records), "opum-tracker", port, release);
+  return createHandler({
+    loaded: loaded(records),
+    repository: "opum-tracker",
+    port,
+    release,
+    decisions: noDecisions,
+  });
 }
 
 function request(
@@ -65,6 +72,13 @@ test("the served page carries the Current release tab", async () => {
   const body = await response.text();
   expect(body).toContain(">Current release<");
   expect(body).toContain("abc1234");
+});
+
+test("the served page carries the Decisions tab", async () => {
+  const response = handler([])(request());
+  const body = await response.text();
+  expect(body).toContain(">Decisions<");
+  expect(body).toContain("No decisions recorded.");
 });
 
 test("the page carries nosniff and a CSP whose hash matches the served script", async () => {
@@ -141,6 +155,7 @@ test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
     loaded: loaded([]),
     repository: "opum-tracker",
     release: noRelease,
+    decisions: noDecisions,
     port: 0,
   });
   try {

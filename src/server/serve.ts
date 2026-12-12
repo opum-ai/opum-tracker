@@ -1,4 +1,5 @@
 import type { CurrentRelease } from "../application/current-release.ts";
+import type { LoadedDecisions } from "../application/decisions.ts";
 import { buildIssueRows } from "../application/issues.ts";
 import type { LoadedTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
@@ -26,21 +27,28 @@ function hostAllowed(request: Request, port: number): boolean {
   return port === 80 && (host === "127.0.0.1" || host === "localhost");
 }
 
+export interface HandlerOptions {
+  readonly loaded: LoadedTracker;
+  readonly repository: string;
+  readonly port: number;
+  readonly release: CurrentRelease;
+  readonly decisions: LoadedDecisions;
+}
+
 /**
  * The page handler: GET `/` on the accepted Host only. Every other method,
  * path or Host gets an error, and no endpoint mutates a task record (the
  * read-only boundary, ADR section 14). The page is rendered once.
  */
 export function createHandler(
-  loaded: LoadedTracker,
-  repository: string,
-  port: number,
-  release: CurrentRelease,
+  options: HandlerOptions,
 ): (request: Request) => Response {
+  const { loaded, repository, port } = options;
   const html = renderPage({
     overview: buildOverview(loaded, repository),
     issues: buildIssueRows(loaded.records),
-    release,
+    release: options.release,
+    decisions: options.decisions,
   });
   const contentSecurityPolicy = [
     "default-src 'none'",
@@ -76,6 +84,7 @@ export interface ServerOptions {
   readonly loaded: LoadedTracker;
   readonly repository: string;
   readonly release: CurrentRelease;
+  readonly decisions: LoadedDecisions;
   /** 0 (the default) asks the OS for a free port. */
   readonly port?: number;
 }
@@ -101,12 +110,13 @@ export function startServer(options: ServerOptions): Server {
   if (port === undefined) {
     throw new Error("Bun did not report the bound port");
   }
-  handler = createHandler(
-    options.loaded,
-    options.repository,
+  handler = createHandler({
+    loaded: options.loaded,
+    repository: options.repository,
     port,
-    options.release,
-  );
+    release: options.release,
+    decisions: options.decisions,
+  });
   return {
     url: server.url,
     port,

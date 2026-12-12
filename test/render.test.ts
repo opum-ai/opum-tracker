@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 
 import { buildIssueRows } from "../src/application/issues.ts";
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
+import type { LoadedDecisions } from "../src/application/decisions.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
 import { buildOverview } from "../src/application/overview.ts";
 import { BOTH_PRESENT_READ_NOTICE } from "../src/domain/data-directory.ts";
 import { escapeHtml, renderPage } from "../src/server/render.ts";
+import { noDecisions } from "./helpers/decisions.ts";
 import { record } from "./helpers/records.ts";
 
 const noRelease: CurrentRelease = {
@@ -22,6 +24,7 @@ function page(
   records: readonly LoadedRecord[],
   kind: "new" | "legacy" | "both" | "none" = "legacy",
   release: CurrentRelease = noRelease,
+  decisions: LoadedDecisions = noDecisions,
 ): string {
   const loaded = {
     root: "/repo",
@@ -33,14 +36,16 @@ function page(
     overview: buildOverview(loaded, "opum-tracker"),
     issues: buildIssueRows(records),
     release,
+    decisions,
   });
 }
 
-test("the page has the Overview, Issues and Current release tabs, the repository and the data directory", () => {
+test("the page has the Overview, Issues, Current release and Decisions tabs, the repository and the data directory", () => {
   const html = page([record({ id: "OTRK-1", title: "First task" })]);
   expect(html).toContain(">Overview<");
   expect(html).toContain(">Issues<");
   expect(html).toContain(">Current release<");
+  expect(html).toContain(">Decisions<");
   expect(html).toContain("opum-tracker");
   expect(html).toContain(".quest");
   expect(html).toContain("OTRK-1");
@@ -120,14 +125,91 @@ test("the Issues table has the Location and Updated columns (AC7/8)", () => {
   expect(html).toContain("completed");
 });
 
-test("the page carries no decisions, planner, performance or milestone content (AC6)", () => {
+test("the Decisions tab shows decisions, open questions and to-dos separately (AC4)", () => {
+  const html = page([], "legacy", noRelease, {
+    decisions: [
+      {
+        id: "DEC-2",
+        title: "Adopt A",
+        outcome: "A is adopted.",
+        status: "accepted",
+        decidedBy: "operator",
+        at: "2026-12-01T00:00:00Z",
+      },
+    ],
+    openQuestions: [
+      {
+        id: "Q-1",
+        title: "Which one?",
+        options: [],
+        status: "open",
+        createdAt: "2026-12-02T00:00:00Z",
+      },
+    ],
+    toDos: [
+      {
+        id: "OTRK-9",
+        title: "Do the thing",
+        status: "Paused",
+        priority: "high",
+        type: "feature",
+      },
+    ],
+  });
+  expect(html).toContain("<h2>Decisions</h2>");
+  expect(html).toContain("<h2>Open questions</h2>");
+  expect(html).toContain("<h2>To-dos</h2>");
+  expect(html).toContain("DEC-2");
+  expect(html).toContain("accepted");
+  expect(html).toContain("operator");
+  expect(html).toContain("2026-12-01");
+  expect(html).toContain("Q-1");
+  expect(html).toContain("2026-12-02");
+  expect(html).toContain("OTRK-9");
+  expect(html).toContain("Paused");
+  expect(html).toContain("high");
+  expect(html).toContain("feature");
+});
+
+test("an absent family shows its own empty state, not an error (AC6)", () => {
+  const html = page([]);
+  expect(html).toContain("No decisions recorded.");
+  expect(html).toContain("No open questions.");
+  expect(html).toContain("No to-dos.");
+});
+
+test("decision, question and to-do values are escaped", () => {
+  const html = page([], "legacy", noRelease, {
+    decisions: [
+      {
+        id: "DEC-1",
+        title: "<script>alert(1)</script>",
+        outcome: "x",
+        status: "accepted",
+      },
+    ],
+    openQuestions: [
+      { id: "Q-1", title: "<b>q</b>", options: [], status: "open" },
+    ],
+    toDos: [
+      {
+        id: "OTRK-1",
+        title: "& <i>t</i>",
+        status: "To Do",
+        priority: null,
+        type: null,
+      },
+    ],
+  });
+  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(html).toContain("&lt;b&gt;q&lt;/b&gt;");
+  expect(html).toContain("&amp; &lt;i&gt;t&lt;/i&gt;");
+  expect(html).not.toContain("<script>alert(1)</script>");
+});
+
+test("the page carries no planner, performance or milestone content", () => {
   const html = page([record({ id: "OTRK-1" })]);
-  for (const absent of [
-    ">Decisions<",
-    ">Planner<",
-    ">Performance<",
-    ">Milestones<",
-  ]) {
+  for (const absent of [">Planner<", ">Performance<", ">Milestones<"]) {
     expect(html).not.toContain(absent);
   }
 });

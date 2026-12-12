@@ -7,6 +7,7 @@ import {
   visibleLabels,
 } from "../application/issues.ts";
 import type { CurrentRelease } from "../application/current-release.ts";
+import type { LoadedDecisions } from "../application/decisions.ts";
 import type { OverviewModel } from "../application/overview.ts";
 
 /** Escape every record-derived value before it reaches the page (criterion 12). */
@@ -125,6 +126,78 @@ function renderRelease(release: CurrentRelease): string {
   return `<dl class="release">\n  ${rows.join("\n  ")}\n</dl>`;
 }
 
+/**
+ * OTRK-4 / ruling 2: decisions, open questions and to-dos, each family shown
+ * separately and read-only. Every value is escaped like any other.
+ */
+function renderDecisions(decisions: LoadedDecisions): string {
+  const decisionRows =
+    decisions.decisions.length === 0
+      ? `<p class="empty">No decisions recorded.</p>`
+      : `<table class="decisions">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Decided by</th><th>At</th></tr></thead>
+  <tbody>
+${decisions.decisions
+  .map(
+    (decision) => `<tr>
+  <td><code>${escapeHtml(decision.id)}</code></td>
+  <td>${escapeHtml(decision.title)}</td>
+  <td>${escapeHtml(decision.status)}</td>
+  <td>${escapeHtml(decision.decidedBy ?? "—")}</td>
+  <td>${escapeHtml(decision.at ?? "—")}</td>
+</tr>`,
+  )
+  .join("\n")}
+  </tbody>
+</table>`;
+
+  const questionRows =
+    decisions.openQuestions.length === 0
+      ? `<p class="empty">No open questions.</p>`
+      : `<table class="questions">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Created</th></tr></thead>
+  <tbody>
+${decisions.openQuestions
+  .map(
+    (question) => `<tr>
+  <td><code>${escapeHtml(question.id)}</code></td>
+  <td>${escapeHtml(question.title)}</td>
+  <td>${escapeHtml(question.status)}</td>
+  <td>${escapeHtml(question.createdAt ?? "—")}</td>
+</tr>`,
+  )
+  .join("\n")}
+  </tbody>
+</table>`;
+
+  const toDoRows =
+    decisions.toDos.length === 0
+      ? `<p class="empty">No to-dos.</p>`
+      : `<table class="todos">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Priority</th><th>Type</th></tr></thead>
+  <tbody>
+${decisions.toDos
+  .map(
+    (toDo) => `<tr>
+  <td><code>${escapeHtml(toDo.id)}</code></td>
+  <td>${escapeHtml(toDo.title)}</td>
+  <td>${escapeHtml(toDo.status)}</td>
+  <td>${escapeHtml(toDo.priority ?? "—")}</td>
+  <td>${escapeHtml(toDo.type ?? "—")}</td>
+</tr>`,
+  )
+  .join("\n")}
+  </tbody>
+</table>`;
+
+  return `<h2>Decisions</h2>
+    ${decisionRows}
+    <h2>Open questions</h2>
+    ${questionRows}
+    <h2>To-dos</h2>
+    ${toDoRows}`;
+}
+
 function renderIssueRow(row: IssueRow, index: number): string {
   const chips = visibleLabels(row)
     .map((label) => `<span class="chip">${escapeHtml(label)}</span>`)
@@ -187,7 +260,8 @@ export const clientScript = `
   var views = {
     overview: document.getElementById('view-overview'),
     issues: document.getElementById('view-issues'),
-    release: document.getElementById('view-release')
+    release: document.getElementById('view-release'),
+    decisions: document.getElementById('view-decisions')
   };
   var navButtons = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
   function show(name) {
@@ -272,12 +346,13 @@ export interface PageInput {
   readonly overview: OverviewModel;
   readonly issues: readonly IssueRow[];
   readonly release: CurrentRelease;
+  readonly decisions: LoadedDecisions;
 }
 
-/** One self-contained read-only page with the Overview, Issues and Current
- * release tabs. */
+/** One self-contained read-only page with the Overview, Issues, Current
+ * release and Decisions tabs. */
 export function renderPage(input: PageInput): string {
-  const { overview, issues, release } = input;
+  const { overview, issues, release, decisions } = input;
   const repository = escapeHtml(overview.repository);
   const banner = overview.conflict
     ? `<div class="banner" role="status">${escapeHtml(BOTH_PRESENT_READ_NOTICE)}</div>`
@@ -343,6 +418,7 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
     <button type="button" data-view="overview" aria-selected="true">Overview</button>
     <button type="button" data-view="issues" aria-selected="false">Issues</button>
     <button type="button" data-view="release" aria-selected="false">Current release</button>
+    <button type="button" data-view="decisions" aria-selected="false">Decisions</button>
   </nav>
 </header>
 <main>
@@ -362,6 +438,9 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
   <section id="view-release" class="view" hidden>
     <h2>Current release</h2>
     ${renderRelease(release)}
+  </section>
+  <section id="view-decisions" class="view" hidden>
+    ${renderDecisions(decisions)}
   </section>
 </main>
 <script>${clientScript}</script>
