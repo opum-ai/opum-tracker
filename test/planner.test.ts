@@ -110,6 +110,29 @@ test("an empty milestones array is the first-class empty state (AC5)", async () 
   const root = await newRoot();
   await writePlanning(root, ".quest", { milestones: [] });
   expect((await load(root)).milestones).toEqual([]);
+
+  const explicit = await newRoot();
+  await writePlanning(explicit, ".quest", {
+    schemaVersion: 1,
+    milestones: [],
+  });
+  expect((await load(explicit)).milestones).toEqual([]);
+});
+
+test("milestones must be an array: null, an object or a string fails closed", async () => {
+  for (const milestones of [null, {}, "x"]) {
+    const root = await newRoot();
+    const file = await writePlanning(root, ".quest", { milestones });
+    try {
+      await load(root);
+      throw new Error("expected loadPlanner to reject");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TrackerRecordError);
+      const failure = error as TrackerRecordError;
+      expect(failure.file).toBe(file);
+      expect(failure.message).toContain("milestones is not an array");
+    }
+  }
 });
 
 test("an absent planning.json is an empty list, not an error (AC6)", async () => {
