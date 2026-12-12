@@ -129,6 +129,26 @@ test("--json prints the release alongside the models", async () => {
   expect(model.release.candidate).toBe("0.2.0");
 });
 
+test("a failed repository-name read prints one line and exits 1 (OTRK-7 item 3)", async () => {
+  const { code, err } = await run([], {
+    cwd: "/repo",
+    rootIsDirectory: async () => true,
+    load: async () => tracker([record({ id: "OTRK-1" })]),
+    repositoryName: async () => {
+      const error = new Error(
+        "EISDIR: illegal operation on a directory, read",
+      ) as NodeJS.ErrnoException;
+      error.code = "EISDIR";
+      throw error;
+    },
+  });
+  expect(code).toBe(1);
+  expect(err).toHaveLength(1);
+  expect(err[0]).toContain("could not read the repository name");
+  expect(err[0]).toContain("EISDIR");
+  expect(err[0]).not.toContain("    at ");
+});
+
 test("a failed release read prints one line and exits 1", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",

@@ -1,5 +1,6 @@
 import { TrackerRecordError } from "../adapters/records/codec.ts";
 import {
+  KNOWN_RECORD_SCHEMA_URIS,
   KNOWN_RECORD_SCHEMA_VERSION,
   UnknownRecordVersionError,
 } from "../domain/record-version.ts";
@@ -41,12 +42,27 @@ function declaredUri(declared: string): string {
 }
 
 /**
+ * The allow-list wording the `$schema` failure prints, derived from the list
+ * itself so it cannot go stale when the list is populated (OTRK-7 item 6).
+ */
+export function knownSchemaUriWording(
+  knownSchemaUris: readonly string[],
+): string {
+  return knownSchemaUris.length === 0
+    ? "(none known)"
+    : `(known: ${knownSchemaUris.join(", ")})`;
+}
+
+/**
  * The one line the CLI prints for a failed load. A declared `$schema` URI and a
  * declared `schemaVersion` are bounded and escaped; every other value is
  * escaped but kept whole. A page that ever renders this must HTML-escape it, as
  * the renderer does for every value.
  */
-export function formatLoadError(error: unknown): string {
+export function formatLoadError(
+  error: unknown,
+  knownSchemaUris: readonly string[] = KNOWN_RECORD_SCHEMA_URIS,
+): string {
   if (error instanceof TrackerRecordError) {
     const file = escapeNonPrintable(error.file);
     const cause = error.cause;
@@ -57,7 +73,7 @@ export function formatLoadError(error: unknown): string {
       const uri = escapeNonPrintable(
         boundDisplayedUri(declaredUri(cause.declared)),
       );
-      return `${file}: task record $schema "${uri}" is not on this tracker's $schema allow list (none known)`;
+      return `${file}: task record $schema "${uri}" is not on this tracker's $schema allow list ${knownSchemaUriWording(knownSchemaUris)}`;
     }
     if (
       cause instanceof UnknownRecordVersionError &&

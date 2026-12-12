@@ -4,7 +4,6 @@ import {
   buildIssueRows,
   matchesSearch,
   matchesStatusFilter,
-  searchHaystack,
   statusToken,
   visibleLabels,
 } from "../src/application/issues.ts";
@@ -84,7 +83,6 @@ test("search is case-insensitive over id, title and labels", () => {
   expect(matchesSearch(row, "backend")).toBe(true);
   expect(matchesSearch(row, "nope")).toBe(false);
   expect(matchesSearch(row, "  ")).toBe(true);
-  expect(searchHaystack(row)).toContain("otrk-17");
 });
 
 test("search does not match across field boundaries ('1 fix')", () => {

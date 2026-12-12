@@ -74,6 +74,8 @@ test("the page carries nosniff and a CSP whose hash matches the served script", 
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("style-src 'unsafe-inline'");
   expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("base-uri 'none'");
+  expect(csp).toContain("form-action 'none'");
   const declared = /script-src 'sha256-([^']+)'/.exec(csp)?.[1];
   expect(declared).toBe(inlineScriptHash());
   const body = await response.text();
@@ -103,6 +105,25 @@ test("a missing Host is rejected", () => {
 
 test("localhost on the bound port is accepted", () => {
   expect(handler([])(request(1234, "localhost:1234")).status).toBe(200);
+});
+
+test("port 80 accepts the bare loopback Host the default port omits (OTRK-7 item 2)", () => {
+  for (const host of [
+    "127.0.0.1",
+    "localhost",
+    "127.0.0.1:80",
+    "localhost:80",
+  ]) {
+    expect(handler([], 80)(request(80, host)).status).toBe(200);
+  }
+  expect(handler([], 80)(request(80, "evil.example")).status).toBe(421);
+  expect(handler([], 80)(request(80, "127.0.0.1:81")).status).toBe(421);
+});
+
+test("a bare Host is rejected on any other port", () => {
+  for (const host of ["127.0.0.1", "localhost"]) {
+    expect(handler([], 8080)(request(8080, host)).status).toBe(421);
+  }
 });
 
 test("GET on any other path is 404", () => {

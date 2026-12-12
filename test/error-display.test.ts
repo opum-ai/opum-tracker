@@ -78,6 +78,22 @@ test("a huge schemaVersion value is bounded", () => {
   expect(line).not.toContain(huge);
 });
 
+test("the allow-list wording is derived from the list, so it cannot go stale (OTRK-7 item 6)", () => {
+  const cause = new UnknownRecordVersionError(
+    JSON.stringify("https://example.test/task-v2.json"),
+    "$schema",
+  );
+  const error = new TrackerRecordError(
+    "/repo/.quest/tasks/X.json",
+    cause.message,
+    { cause },
+  );
+  expect(formatLoadError(error)).toContain("allow list (none known)");
+  expect(
+    formatLoadError(error, ["https://example.test/task-v1.json"]),
+  ).toContain("allow list (known: https://example.test/task-v1.json)");
+});
+
 test("a duplicate-id error keeps every file name, escaped", () => {
   const line = formatLoadError(
     new DuplicateTaskIdError([

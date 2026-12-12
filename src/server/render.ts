@@ -131,11 +131,14 @@ function renderIssueRow(row: IssueRow, index: number): string {
     .join(" ");
   const security = row.security ? `<span class="pill sec">security</span>` : "";
   const labels = [chips, security].filter((part) => part !== "").join(" ");
+  // OTRK-7 item 4: labels are a JSON array so the client can test each label
+  // separately; a space-joined haystack matches across label boundaries.
+  const searchLabels = JSON.stringify(
+    row.labels.map((label) => label.toLowerCase()),
+  );
   return `<tr data-id="${escapeHtml(row.id.toLowerCase())}" data-title="${escapeHtml(
     row.title.toLowerCase(),
-  )}" data-labels="${escapeHtml(
-    row.labels.join(" ").toLowerCase(),
-  )}" data-status="${statusToken(
+  )}" data-labels="${escapeHtml(searchLabels)}" data-status="${statusToken(
     row.status,
   )}" data-terminal="${row.terminal}" data-security="${row.security}" data-index="${index}"${
     index >= visibleLimit ? " hidden" : ""
@@ -220,6 +223,17 @@ export const clientScript = `
     return true;
   }
 
+  function labelsOf(row) {
+    try { return JSON.parse(row.dataset.labels || '[]'); } catch (e) { return []; }
+  }
+
+  function labelMatches(labels, term) {
+    for (var i = 0; i < labels.length; i += 1) {
+      if (String(labels[i]).toLowerCase().indexOf(term) !== -1) return true;
+    }
+    return false;
+  }
+
   function apply() {
     var term = (q.value || '').trim().toLowerCase();
     var matched = 0;
@@ -228,7 +242,7 @@ export const clientScript = `
       var matches = !term ||
         row.dataset.id.indexOf(term) !== -1 ||
         row.dataset.title.indexOf(term) !== -1 ||
-        row.dataset.labels.indexOf(term) !== -1;
+        labelMatches(labelsOf(row), term);
       var ok = matches &&
         statusOk(row, status.value) &&
         (!sec.checked || row.dataset.security === 'true');

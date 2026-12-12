@@ -43,7 +43,8 @@ Usage:
   opum-tracker --version       print the version
 
 The server binds 127.0.0.1 and answers GET / only, for Host 127.0.0.1:<port> or
-localhost:<port>; there is no write path.`;
+localhost:<port>; on port 80 the bare host is also accepted, as RFC 7230 lets a
+client omit the default port. There is no write path.`;
 
 class UsageError extends Error {}
 
@@ -164,10 +165,20 @@ export async function main(
     );
   }
 
-  const repository = await (deps.repositoryName ?? readRepositoryName)(
-    root,
-    loaded.dataDirectory,
-  );
+  let repository: string;
+  try {
+    repository = await (deps.repositoryName ?? readRepositoryName)(
+      root,
+      loaded.dataDirectory,
+    );
+  } catch (error) {
+    // OTRK-7 item 3: an unreadable workspace.toml (EACCES, EISDIR) is one
+    // line naming the reason, never an uncaught stack trace.
+    io.err(
+      `opum-tracker: could not read the repository name: ${formatLoadError(error)}`,
+    );
+    return 1;
+  }
 
   let release: Awaited<ReturnType<typeof readCurrentRelease>>;
   try {
