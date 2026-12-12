@@ -7,6 +7,7 @@ import { buildOverview } from "../application/overview.ts";
 import { readRepositoryName } from "../application/repository.ts";
 import { readCurrentRelease } from "../application/current-release.ts";
 import { loadDecisions } from "../application/decisions.ts";
+import { loadPlanner } from "../application/planner.ts";
 import type { Server, ServerOptions } from "../server/serve.ts";
 import { startServer } from "../server/serve.ts";
 import { VERSION } from "../version.ts";
@@ -26,6 +27,7 @@ export interface CliDeps {
   readonly repositoryName?: typeof readRepositoryName;
   readonly currentRelease?: typeof readCurrentRelease;
   readonly decisions?: typeof loadDecisions;
+  readonly planner?: typeof loadPlanner;
   readonly rootIsDirectory?: (path: string) => Promise<boolean>;
 }
 
@@ -207,6 +209,20 @@ export async function main(
     return 1;
   }
 
+  let planner: Awaited<ReturnType<typeof loadPlanner>>;
+  try {
+    planner = await (deps.planner ?? loadPlanner)(
+      loaded.root,
+      loaded.dataDirectory,
+      loaded.records,
+    );
+  } catch (error) {
+    io.err(
+      `opum-tracker: could not read the planner: ${formatLoadError(error)}`,
+    );
+    return 1;
+  }
+
   if (parsed.json) {
     io.out(
       JSON.stringify(
@@ -218,6 +234,7 @@ export async function main(
           issues: buildIssueRows(loaded.records),
           release,
           decisions,
+          planner,
         },
         null,
         2,
@@ -234,6 +251,7 @@ export async function main(
       repository,
       release,
       decisions,
+      planner,
       ...(parsed.port === undefined ? {} : { port: parsed.port }),
     });
   } catch (error) {

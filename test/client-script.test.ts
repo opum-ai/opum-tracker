@@ -6,6 +6,7 @@ import type { LoadedRecord } from "../src/application/load-tracker.ts";
 import { buildOverview } from "../src/application/overview.ts";
 import { clientScript, renderPage } from "../src/server/render.ts";
 import { noDecisions } from "./helpers/decisions.ts";
+import { noPlanner } from "./helpers/planner.ts";
 import { record } from "./helpers/records.ts";
 
 const noRelease: CurrentRelease = {
@@ -33,6 +34,7 @@ function html(records: readonly LoadedRecord[]): string {
     issues: buildIssueRows(records),
     release: noRelease,
     decisions: noDecisions,
+    planner: noPlanner,
   });
 }
 
@@ -284,12 +286,13 @@ test("100 rows are shown, and 200 more per action", () => {
   expect(client.more.hidden).toBe(true);
 });
 
-test("the nav switches views, including Current release and Decisions", () => {
+test("the nav switches views, including Current release, Decisions and Planner", () => {
   const client = runClient([record({ id: "OTRK-1" })]);
   expect(client.view("overview").hidden).toBe(false);
   expect(client.view("issues").hidden).toBe(true);
   expect(client.view("release").hidden).toBe(true);
   expect(client.view("decisions").hidden).toBe(true);
+  expect(client.view("planner").hidden).toBe(true);
   client.button("release").fire("click");
   expect(client.view("overview").hidden).toBe(true);
   expect(client.view("issues").hidden).toBe(true);
@@ -301,4 +304,7 @@ test("the nav switches views, including Current release and Decisions", () => {
   client.button("decisions").fire("click");
   expect(client.view("release").hidden).toBe(true);
   expect(client.view("decisions").hidden).toBe(false);
+  client.button("planner").fire("click");
+  expect(client.view("decisions").hidden).toBe(true);
+  expect(client.view("planner").hidden).toBe(false);
 });

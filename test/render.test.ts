@@ -3,11 +3,13 @@ import { expect, test } from "bun:test";
 import { buildIssueRows } from "../src/application/issues.ts";
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
 import type { LoadedDecisions } from "../src/application/decisions.ts";
+import type { LoadedPlanner } from "../src/application/planner.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
 import { buildOverview } from "../src/application/overview.ts";
 import { BOTH_PRESENT_READ_NOTICE } from "../src/domain/data-directory.ts";
 import { escapeHtml, renderPage } from "../src/server/render.ts";
 import { noDecisions } from "./helpers/decisions.ts";
+import { noPlanner } from "./helpers/planner.ts";
 import { record } from "./helpers/records.ts";
 
 const noRelease: CurrentRelease = {
@@ -25,6 +27,7 @@ function page(
   kind: "new" | "legacy" | "both" | "none" = "legacy",
   release: CurrentRelease = noRelease,
   decisions: LoadedDecisions = noDecisions,
+  planner: LoadedPlanner = noPlanner,
 ): string {
   const loaded = {
     root: "/repo",
@@ -37,15 +40,17 @@ function page(
     issues: buildIssueRows(records),
     release,
     decisions,
+    planner,
   });
 }
 
-test("the page has the Overview, Issues, Current release and Decisions tabs, the repository and the data directory", () => {
+test("the page has the Overview, Issues, Current release, Decisions and Planner tabs, the repository and the data directory", () => {
   const html = page([record({ id: "OTRK-1", title: "First task" })]);
   expect(html).toContain(">Overview<");
   expect(html).toContain(">Issues<");
   expect(html).toContain(">Current release<");
   expect(html).toContain(">Decisions<");
+  expect(html).toContain(">Planner<");
   expect(html).toContain("opum-tracker");
   expect(html).toContain(".quest");
   expect(html).toContain("OTRK-1");
@@ -207,11 +212,80 @@ test("decision, question and to-do values are escaped", () => {
   expect(html).not.toContain("<script>alert(1)</script>");
 });
 
-test("the page carries no planner, performance or milestone content", () => {
+test("the Planner tab shows a milestone and its linked tasks in file order (AC2/AC3)", () => {
+  const html = page([], "legacy", noRelease, noDecisions, {
+    milestones: [
+      {
+        id: "M-1",
+        title: "First milestone",
+        status: "open",
+        description: "Ship the first slice.",
+        tasks: [
+          { id: "OTRK-2", title: "Second", status: "Done", missing: false },
+          { id: "OTRK-1", title: "First", status: "To Do", missing: false },
+        ],
+      },
+    ],
+  });
+  expect(html).toContain("<h2>Planner</h2>");
+  expect(html).toContain("M-1");
+  expect(html).toContain("First milestone");
+  expect(html).toContain('<span class="pill status">open</span>');
+  expect(html).toContain("Ship the first slice.");
+  const second = html.indexOf("OTRK-2");
+  const first = html.indexOf("OTRK-1");
+  expect(second).toBeGreaterThan(-1);
+  expect(first).toBeGreaterThan(second);
+});
+
+test("a taskId that resolves to no record is named and does not fail the page (AC4)", () => {
+  const html = page([], "legacy", noRelease, noDecisions, {
+    milestones: [
+      {
+        id: "M-1",
+        title: "One",
+        status: "open",
+        description: null,
+        tasks: [{ id: "OTRK-99", title: null, status: null, missing: true }],
+      },
+    ],
+  });
+  expect(html).toContain("missing task OTRK-99");
+});
+
+test("an empty milestone list renders the first-class empty state (AC5)", () => {
+  const html = page([]);
+  expect(html).toContain("No milestones recorded.");
+});
+
+test("milestone values are escaped", () => {
+  const html = page([], "legacy", noRelease, noDecisions, {
+    milestones: [
+      {
+        id: "M-1",
+        title: "<script>alert(1)</script>",
+        status: "open",
+        description: "<b>desc</b>",
+        tasks: [
+          {
+            id: "OTRK-1",
+            title: "& <i>t</i>",
+            status: "To Do",
+            missing: false,
+          },
+        ],
+      },
+    ],
+  });
+  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(html).toContain("&lt;b&gt;desc&lt;/b&gt;");
+  expect(html).toContain("&amp; &lt;i&gt;t&lt;/i&gt;");
+  expect(html).not.toContain("<script>alert(1)</script>");
+});
+
+test("the page carries no performance content yet", () => {
   const html = page([record({ id: "OTRK-1" })]);
-  for (const absent of [">Planner<", ">Performance<", ">Milestones<"]) {
-    expect(html).not.toContain(absent);
-  }
+  expect(html).not.toContain(">Performance<");
 });
 
 test("the Current release tab shows the tag, commit and tag date (AC1/AC2)", () => {

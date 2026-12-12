@@ -8,6 +8,7 @@ import {
 } from "../application/issues.ts";
 import type { CurrentRelease } from "../application/current-release.ts";
 import type { LoadedDecisions } from "../application/decisions.ts";
+import type { LoadedPlanner } from "../application/planner.ts";
 import type { OverviewModel } from "../application/overview.ts";
 
 /** Escape every record-derived value before it reaches the page (criterion 12). */
@@ -198,6 +199,43 @@ ${decisions.toDos
     ${toDoRows}`;
 }
 
+/**
+ * OTRK-8 / Planner ruling A: planning.json .milestones[], read by presence,
+ * with each taskId resolved to its own current status. A task id that resolves
+ * to no record is named on the page and does not fail it.
+ */
+function renderPlanner(planner: LoadedPlanner): string {
+  if (planner.milestones.length === 0) {
+    return `<p class="empty">No milestones recorded.</p>`;
+  }
+  return planner.milestones
+    .map((milestone) => {
+      const description =
+        milestone.description === null
+          ? ""
+          : `<p class="milestone-description">${escapeHtml(milestone.description)}</p>`;
+      const tasks =
+        milestone.tasks.length === 0
+          ? `<p class="empty">No linked tasks.</p>`
+          : `<ul class="milestone-tasks">
+${milestone.tasks
+  .map((task) =>
+    task.missing
+      ? `<li class="missing">missing task ${escapeHtml(task.id)}</li>`
+      : `<li><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.status ?? "—")}${task.title === null ? "" : ` · ${escapeHtml(task.title)}`}</li>`,
+  )
+  .join("\n")}
+</ul>`;
+      return `<article class="milestone">
+  <h3><code>${escapeHtml(milestone.id)}</code> ${escapeHtml(milestone.title)}</h3>
+  <p><span class="pill status">${escapeHtml(milestone.status)}</span></p>
+  ${description}
+  ${tasks}
+</article>`;
+    })
+    .join("\n");
+}
+
 function renderIssueRow(row: IssueRow, index: number): string {
   const chips = visibleLabels(row)
     .map((label) => `<span class="chip">${escapeHtml(label)}</span>`)
@@ -261,7 +299,8 @@ export const clientScript = `
     overview: document.getElementById('view-overview'),
     issues: document.getElementById('view-issues'),
     release: document.getElementById('view-release'),
-    decisions: document.getElementById('view-decisions')
+    decisions: document.getElementById('view-decisions'),
+    planner: document.getElementById('view-planner')
   };
   var navButtons = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
   function show(name) {
@@ -347,12 +386,13 @@ export interface PageInput {
   readonly issues: readonly IssueRow[];
   readonly release: CurrentRelease;
   readonly decisions: LoadedDecisions;
+  readonly planner: LoadedPlanner;
 }
 
 /** One self-contained read-only page with the Overview, Issues, Current
- * release and Decisions tabs. */
+ * release, Decisions and Planner tabs. */
 export function renderPage(input: PageInput): string {
-  const { overview, issues, release, decisions } = input;
+  const { overview, issues, release, decisions, planner } = input;
   const repository = escapeHtml(overview.repository);
   const banner = overview.conflict
     ? `<div class="banner" role="status">${escapeHtml(BOTH_PRESENT_READ_NOTICE)}</div>`
@@ -404,6 +444,13 @@ code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; unicode-bi
 .check { font-size: 14px; }
 .labels { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .labels li { display: flex; align-items: center; }
+.milestone { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.milestone h3 { margin: 0 0 6px; font-size: 15px; }
+.milestone-description { margin: 6px 0; }
+.pill.status { background: #e8f0ea; color: #224d36; }
+.milestone-tasks { margin: 8px 0 0; padding-left: 20px; }
+.milestone-tasks li { margin: 2px 0; unicode-bidi: isolate; }
+.milestone-tasks .missing { color: #7a2e00; }
 .empty { color: var(--muted); }
 .more { margin-top: 12px; }
 button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
@@ -419,6 +466,7 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
     <button type="button" data-view="issues" aria-selected="false">Issues</button>
     <button type="button" data-view="release" aria-selected="false">Current release</button>
     <button type="button" data-view="decisions" aria-selected="false">Decisions</button>
+    <button type="button" data-view="planner" aria-selected="false">Planner</button>
   </nav>
 </header>
 <main>
@@ -441,6 +489,10 @@ button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
   </section>
   <section id="view-decisions" class="view" hidden>
     ${renderDecisions(decisions)}
+  </section>
+  <section id="view-planner" class="view" hidden>
+    <h2>Planner</h2>
+    ${renderPlanner(planner)}
   </section>
 </main>
 <script>${clientScript}</script>

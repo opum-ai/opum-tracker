@@ -63,6 +63,43 @@ const nodeFileSystem: DecisionFileSystem = {
   readFile: (file) => readFile(file),
 };
 
+/** The node-backed seam, shared with the Planner loader. */
+export const planningFileSystem: DecisionFileSystem = nodeFileSystem;
+
+export interface PlanningDocument {
+  readonly file: string;
+  /** The planning.json top level, already decoded and version-checked. */
+  readonly value: Record<string, unknown>;
+}
+
+/**
+ * The planning.json envelope the Decisions and Planner loaders share: one
+ * decode, one version check, one malformed-file rule. Null when absent.
+ */
+export async function readPlanningDocument(
+  root: string,
+  dataDirectory: string,
+  fs: DecisionFileSystem,
+): Promise<PlanningDocument | null> {
+  const file = join(root, dataDirectory, "planning.json");
+  let bytes: Uint8Array;
+  try {
+    bytes = await fs.readFile(file);
+  } catch (error) {
+    if (notFound(error)) return null;
+    throw error;
+  }
+  const value = decodeRecordBytes(bytes, file);
+  checkVersion(value, file);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TrackerRecordError(
+      file,
+      "planning.json does not contain a JSON object",
+    );
+  }
+  return { file, value: value as Record<string, unknown> };
+}
+
 export interface LoadDecisionsOptions {
   /** Test seam; defaults to node:fs/promises. */
   readonly fs?: DecisionFileSystem;
@@ -101,7 +138,7 @@ function duplicateError(
   );
 }
 
-function uniqueById<T>(
+export function assertUniqueById<T>(
   entries: readonly T[],
   family: string,
   idOf: (entry: T) => string,
@@ -125,23 +162,10 @@ async function readPlanning(
   dataDirectory: string,
   fs: DecisionFileSystem,
 ): Promise<readonly DecisionRecord[]> {
-  const file = join(root, dataDirectory, "planning.json");
-  let bytes: Uint8Array;
-  try {
-    bytes = await fs.readFile(file);
-  } catch (error) {
-    if (notFound(error)) return [];
-    throw error;
-  }
-  const value = decodeRecordBytes(bytes, file);
-  checkVersion(value, file);
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TrackerRecordError(
-      file,
-      "planning.json does not contain a JSON object",
-    );
-  }
-  const raw = (value as Record<string, unknown>).decisions;
+  const document = await readPlanningDocument(root, dataDirectory, fs);
+  if (document === null) return [];
+  const { file, value } = document;
+  const raw = value.decisions;
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     throw new TrackerRecordError(
@@ -163,7 +187,7 @@ async function readPlanning(
     }
     return parsed.data;
   });
-  uniqueById(
+  assertUniqueById(
     decisions,
     "decision",
     (decision) => decision.id,
@@ -222,7 +246,7 @@ async function readQuestions(
     }
     read.push({ question: parsed.data, file });
   }
-  uniqueById(
+  assertUniqueById(
     read,
     "question",
     (entry) => entry.question.id,

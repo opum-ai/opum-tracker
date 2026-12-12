@@ -1,5 +1,6 @@
 import type { CurrentRelease } from "../application/current-release.ts";
 import type { LoadedDecisions } from "../application/decisions.ts";
+import type { LoadedPlanner } from "../application/planner.ts";
 import { buildIssueRows } from "../application/issues.ts";
 import type { LoadedTracker } from "../application/load-tracker.ts";
 import { buildOverview } from "../application/overview.ts";
@@ -33,6 +34,7 @@ export interface HandlerOptions {
   readonly port: number;
   readonly release: CurrentRelease;
   readonly decisions: LoadedDecisions;
+  readonly planner: LoadedPlanner;
 }
 
 /**
@@ -49,6 +51,7 @@ export function createHandler(
     issues: buildIssueRows(loaded.records),
     release: options.release,
     decisions: options.decisions,
+    planner: options.planner,
   });
   const contentSecurityPolicy = [
     "default-src 'none'",
@@ -85,6 +88,7 @@ export interface ServerOptions {
   readonly repository: string;
   readonly release: CurrentRelease;
   readonly decisions: LoadedDecisions;
+  readonly planner: LoadedPlanner;
   /** 0 (the default) asks the OS for a free port. */
   readonly port?: number;
 }
@@ -116,6 +120,7 @@ export function startServer(options: ServerOptions): Server {
     port,
     release: options.release,
     decisions: options.decisions,
+    planner: options.planner,
   });
   return {
     url: server.url,

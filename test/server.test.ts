@@ -6,6 +6,7 @@ import type { CurrentRelease } from "../src/application/current-release.ts";
 import { clientScript, inlineScriptHash } from "../src/server/render.ts";
 import { createHandler, startServer } from "../src/server/serve.ts";
 import { noDecisions } from "./helpers/decisions.ts";
+import { noPlanner } from "./helpers/planner.ts";
 import { record } from "./helpers/records.ts";
 
 const noRelease: CurrentRelease = {
@@ -38,6 +39,7 @@ function handler(
     port,
     release,
     decisions: noDecisions,
+    planner: noPlanner,
   });
 }
 
@@ -79,6 +81,13 @@ test("the served page carries the Decisions tab", async () => {
   const body = await response.text();
   expect(body).toContain(">Decisions<");
   expect(body).toContain("No decisions recorded.");
+});
+
+test("the served page carries the Planner tab", async () => {
+  const response = handler([])(request());
+  const body = await response.text();
+  expect(body).toContain(">Planner<");
+  expect(body).toContain("No milestones recorded.");
 });
 
 test("the page carries nosniff and a CSP whose hash matches the served script", async () => {
@@ -156,6 +165,7 @@ test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
     repository: "opum-tracker",
     release: noRelease,
     decisions: noDecisions,
+    planner: noPlanner,
     port: 0,
   });
   try {
