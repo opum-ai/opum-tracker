@@ -732,6 +732,7 @@ test("verify-attestation binds the tracker release to its repository and commit,
     spec: releaseSpec,
     expectedIntegrity: releaseDigest.integrity,
   });
+  expect(wrongCommit.ok).toBe(false);
   if (!wrongCommit.ok) expect(wrongCommit.refusal).toBe(REFUSAL.COMMIT);
   const noAttestation = checkBinding({
     document: { attestations: [] },
@@ -740,6 +741,7 @@ test("verify-attestation binds the tracker release to its repository and commit,
     spec: releaseSpec,
     expectedIntegrity: releaseDigest.integrity,
   });
+  expect(noAttestation.ok).toBe(false);
   if (!noAttestation.ok)
     expect(noAttestation.refusal).toBe(REFUSAL.NO_ATTESTATION);
 
@@ -919,6 +921,22 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
   expect(
     importSpecifiersOf('// about from "left-pad"\nimport { z } from "zod";\n'),
   ).toEqual(["zod"]);
+  for (const source of [
+    'const x = eval("1");',
+    'const f = Function("return 1");',
+    "const c = createRequire(import.meta.url);",
+    'const g = getBuiltinModule("fs");',
+    "const d = dlopen;",
+    "const l = _load;",
+    "const r = require;",
+  ])
+    expect(() => importSpecifiersOf(source)).toThrow(
+      /reference the scan cannot classify/,
+    );
+  expect(() => importSpecifiersOf('import x = require("zod");\n')).toThrow(
+    /import = declaration/,
+  );
+  expect(() => importSpecifiersOf("const = ;\n")).toThrow(/parse error/);
   const deps = { zod: "4.4.3" };
   expect(
     isAllowedSpecifier("./x.ts", "/p/package/src/a.ts", "/p/package", deps),

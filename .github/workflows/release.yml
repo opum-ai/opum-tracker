@@ -56,7 +56,7 @@ on:
         type: string
         required: true
       tag:
-        description: "The dist-tag in release mode: release-candidate stages a 1.0.0-rc.N or the candidate's 1.0.0; latest stages the stable 1.0.0 for promotion. Both refuse an absent prior latest. Ignored in candidate mode."
+        description: "The dist-tag in release mode: release-candidate stages a 1.0.0-rc.N; latest stages the stable 1.0.0 (a stored 1.0.0 candidate, or a promotion; DEC-331 (a8)). Both refuse an absent prior latest. Ignored in candidate mode."
         type: choice
         options:
           - release-candidate
@@ -71,9 +71,12 @@ on:
         type: string
         default: ""
 
-# Read-only by default. The gate and plan jobs add `actions: read`. Only
-# the publish job has `id-token: write`, an `environment:` and a secret, and the
-# secret is read in exactly two of its steps (`npm stage list`, `npm stage publish`).
+# Read-only by default. The gate and plan jobs add `actions: read`; the package
+# job adds `actions: read` and `attestations: read`. Only the publish job has an
+# `environment:` and a secret, and the secret is read in exactly two of its steps
+# (`npm stage list`, `npm stage publish`). The publish job and the candidate job
+# (whose `attestations: write` and `id-token: write` are used ONLY by the pinned
+# attest-build-provenance step) hold `id-token: write`; the other jobs hold none.
 permissions:
   contents: read
 
@@ -342,11 +345,14 @@ jobs:
           retention-days: 7
 
   # OCORE-40 (DEC-317 Q11 and (a13)): the pack-only candidate. It runs only when the dispatch
-  # says mode: candidate, and it holds NO secret, NO environment and NO id-token. It builds and
-  # packs the 1.0.0-rc.N tarball at the dispatched SHA, writes the candidate receipt from the
-  # BYTES IT UPLOADS, and uploads two artifacts: candidate-tarballs and candidate-receipt (with
-  # candidate-receipt.json), both retained 45 days. No stage, publish or registry WRITE exists in
-  # this job; the release-only jobs below are gated on mode == release.
+  # says mode: candidate, and it holds NO secret and NO environment, and no registry write. It
+  # holds id-token: write and attestations: write for the pinned attest-build-provenance step
+  # alone (ruled, DEC-331). It packs the tarball at the dispatched SHA at the EXACT release
+  # version (1.0.0) for a qualifying candidate, or 1.0.0-rc.N for plumbing that can never
+  # qualify, writes the candidate receipt from the BYTES IT UPLOADS, and uploads two artifacts:
+  # candidate-tarballs and candidate-receipt (with candidate-receipt.json), both retained 45
+  # days. No stage, publish or registry WRITE exists in this job; the release-only jobs below
+  # are gated on mode == release.
   candidate:
     name: candidate (pack only)
     needs: gate

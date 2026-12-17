@@ -40,7 +40,15 @@ function jobBlock(yaml: string, name: string): string {
       break;
     }
   }
-  return lines.slice(start, end).join("\n");
+  // A comment block for the NEXT job can sit between two jobs; it is not part
+  // of this job's block.
+  let last = end - 1;
+  while (
+    last > start &&
+    (/^\s*$/.test(lines[last] ?? "") || /^ {2}#/.test(lines[last] ?? ""))
+  )
+    last -= 1;
+  return lines.slice(start, last + 1).join("\n");
 }
 
 function onBlock(yaml: string): string {
@@ -303,4 +311,19 @@ test("the workflow carries tracker names and no core package name or build step 
   expect(release).toContain("opum-ai-tracker-${VERSION}.tgz");
   expect(release).toContain("opum-tracker-release-tarball");
   expect(release).not.toContain("opum-core-release-tarball");
+});
+
+// Core's DEC-331 (a8) tag description, verbatim (opum-core release.yml's tag input).
+const A8_TAG_DESCRIPTION =
+  "The dist-tag in release mode: release-candidate stages a 1.0.0-rc.N; latest stages the stable 1.0.0 (a stored 1.0.0 candidate, or a promotion; DEC-331 (a8)). Both refuse an absent prior latest. Ignored in candidate mode.";
+
+test("the tag input carries Core's DEC-331 (a8) description verbatim", () => {
+  const tagBlock =
+    release.split("\n      tag:\n")[1]?.split("\n      candidate_run_id:")[0] ??
+    "";
+  expect(tagBlock).toContain(`description: "${A8_TAG_DESCRIPTION}"`);
+  expect(tagBlock).toContain("type: choice");
+  expect(tagBlock).toContain("- release-candidate");
+  expect(tagBlock).toContain("- latest");
+  expect(tagBlock).toContain("default: release-candidate");
 });
