@@ -1,0 +1,19 @@
+{
+  "name": "@opum-ai/tracker",
+  "version": "0.0.0",
+  "description": "Reserved name. Not released yet; install @opum-ai/tracker.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opum-ai/opum-tracker.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "opum-tracker": "./bin/opum-tracker.cjs"
+  },
+  "files": [
+    "bin/"
+  ]
+}
