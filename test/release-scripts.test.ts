@@ -3,6 +3,7 @@
 // workflows delegate to these scripts, both the accepting and the refusing
 // direction for each, with no registry, token, runner or network.
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -60,11 +61,17 @@ import {
 } from "../scripts/release-plan.mjs";
 import {
   ALLOWED_DEPENDENCIES,
+  assertBunRuntime,
   assertPackedTree,
+  declaredDependencies,
+  filesUnder,
   importSpecifiersOf,
   isAllowedSpecifier,
   linkPackedDependencies,
+  runPackedBin,
   scanPackedTree,
+  verifyPackedBin,
+  verifyPackedTarball,
 } from "../scripts/smoke-packed.mjs";
 import {
   CONTROL,
@@ -229,6 +236,13 @@ test("prepareVersionSource sets src/version.ts and refuses a missing line", () =
     prepareVersionSource("export const OTHER = 1;\n", "1.0.0"),
   ).toThrow();
   expect(() => prepareVersionSource(source, "9.9.9")).toThrow();
+  const real = readFileSync(
+    join(import.meta.dir, "..", "src", "version.ts"),
+    "utf8",
+  );
+  expect(prepareVersionSource(real, "1.0.0")).toContain(
+    'export const VERSION = "1.0.0";',
+  );
 });
 
 test("assertManifest accepts dev and release tracker manifests and refuses drift", () => {
@@ -832,6 +846,44 @@ test("verify-release-receipt requires the qualifying 1.0.0 receipt whose integri
   }
 });
 
+test("prepare-release-manifest.mjs CLI writes package.json and src/version.ts in its own copy", () => {
+  const work = tempDir("tracker-prepare-");
+  try {
+    mkdirSync(join(work, "scripts"), { recursive: true });
+    mkdirSync(join(work, "src"), { recursive: true });
+    for (const name of ["prepare-release-manifest.mjs", "is-main.mjs"]) {
+      writeFileSync(
+        join(work, "scripts", name),
+        readFileSync(join(import.meta.dir, "..", "scripts", name), "utf8"),
+      );
+    }
+    writeFileSync(
+      join(work, "package.json"),
+      JSON.stringify({ ...validManifest(), version: "0.1.0" }, null, 2),
+    );
+    writeFileSync(
+      join(work, "src", "version.ts"),
+      'export const VERSION = "0.1.0";\n',
+    );
+    const result = spawnSync(
+      process.execPath,
+      [join(work, "scripts", "prepare-release-manifest.mjs"), "1.0.0"],
+      { cwd: work, encoding: "utf8" },
+    );
+    expect(result.status).toBe(0);
+    const manifest = JSON.parse(
+      readFileSync(join(work, "package.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(manifest.version).toBe("1.0.0");
+    expect("private" in manifest).toBe(false);
+    expect(readFileSync(join(work, "src", "version.ts"), "utf8")).toBe(
+      'export const VERSION = "1.0.0";\n',
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("assert-npm-stage proves the npm stage command by presence", () => {
   const dir = tempDir("tracker-npm-stage-");
   try {
@@ -849,11 +901,24 @@ test("assert-npm-stage proves the npm stage command by presence", () => {
 });
 
 test("smoke-packed scans the packed tree's imports, hashbang and declared dependencies", () => {
+  expect(() => assertBunRuntime()).not.toThrow();
   expect(
     importSpecifiersOf(
       'import { z } from "zod";\nimport x from "./x.ts";\nexport * from "node:fs";',
     ),
   ).toEqual(["zod", "./x.ts", "node:fs"]);
+  expect(importSpecifiersOf('import "side-effect";\n')).toEqual([
+    "side-effect",
+  ]);
+  expect(() =>
+    importSpecifiersOf("const name = 'zod';\nimport(name);\n"),
+  ).toThrow();
+  expect(() =>
+    importSpecifiersOf("const name = 'zod';\nrequire(name);\n"),
+  ).toThrow();
+  expect(
+    importSpecifiersOf('// about from "left-pad"\nimport { z } from "zod";\n'),
+  ).toEqual(["zod"]);
   const deps = { zod: "4.4.3" };
   expect(
     isAllowedSpecifier("./x.ts", "/p/package/src/a.ts", "/p/package", deps),
@@ -902,6 +967,49 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
       'import { z } from "zod";\nexport const x = 1;\n',
     );
     expect(scanPackedTree(dir)).toBe(2);
+
+    writeFileSync(join(dir, "src", "a.ts"), 'import "left-pad";\n');
+    expect(() => scanPackedTree(dir)).toThrow();
+    writeFileSync(
+      join(dir, "src", "a.ts"),
+      "const name = 'zod';\nawait import(name);\n",
+    );
+    expect(() => scanPackedTree(dir)).toThrow();
+    writeFileSync(
+      join(dir, "src", "a.ts"),
+      "const name = 'zod';\nrequire(name);\n",
+    );
+    expect(() => scanPackedTree(dir)).toThrow();
+    writeFileSync(
+      join(dir, "src", "a.ts"),
+      '// about from "left-pad"\nimport { z } from "zod";\n',
+    );
+    expect(scanPackedTree(dir)).toBe(2);
+    for (const field of [
+      "optionalDependencies",
+      "peerDependencies",
+      "bundledDependencies",
+    ]) {
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({
+          name: "@opum-ai/tracker",
+          version: "1.0.0",
+          dependencies: deps,
+          [field]: { "left-pad": "1.0.0" },
+        }),
+      );
+      expect(() => scanPackedTree(dir)).toThrow();
+    }
+    expect(() => declaredDependencies({ dependencies: "zod" })).toThrow();
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "@opum-ai/tracker",
+        version: "1.0.0",
+        dependencies: deps,
+      }),
+    );
 
     writeFileSync(join(dir, "src", "a.ts"), 'import { z } from "left-pad";\n');
     expect(() => scanPackedTree(dir)).toThrow();
@@ -986,6 +1094,67 @@ test("assertPackedTree accepts the exact tracker package tree", () => {
     expect(assertPackedTree(pkg)).toBe(
       EXPECTED_FILES.filter((path) => path.endsWith(".ts")).length,
     );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("every import in the repository's shipped tracker sources is allowed", () => {
+  const root = join(import.meta.dir, "..");
+  const deps = { zod: "4.4.3" };
+  const sources = EXPECTED_FILES.filter((path) => path.endsWith(".ts"));
+  expect(sources.length).toBeGreaterThan(15);
+  for (const path of sources) {
+    const file = join(root, path);
+    for (const specifier of importSpecifiersOf(
+      readFileSync(file, "utf8"),
+      path,
+    ))
+      expect(isAllowedSpecifier(specifier, file, root, deps)).toBe(true);
+  }
+});
+
+test("verifyPackedTarball binds the strict reader to the extracted tree's files and sizes", () => {
+  const work = tempDir("tracker-reader-");
+  try {
+    const bytes = packTarball({
+      "package.json": manifestBytes("@opum-ai/tracker", "1.0.0"),
+      LICENSE: "MIT\n",
+    });
+    const tarball = join(work, "opum-ai-tracker-1.0.0.tgz");
+    writeFileSync(tarball, bytes);
+    const pkg = join(work, "package");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, "package.json"),
+      manifestBytes("@opum-ai/tracker", "1.0.0"),
+    );
+    writeFileSync(join(pkg, "LICENSE"), "MIT\n");
+    expect(verifyPackedTarball(tarball, pkg)).toBe(2);
+    writeFileSync(join(pkg, "LICENSE"), "MIT changed\n");
+    expect(() => verifyPackedTarball(tarball, pkg)).toThrow();
+    expect(filesUnder(pkg).sort()).toEqual(
+      [join(pkg, "LICENSE"), join(pkg, "package.json")].sort(),
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("verifyPackedBin runs the packed bin under Bun with an empty PATH and checks its version", () => {
+  const work = tempDir("tracker-bin-");
+  try {
+    const pkg = join(work, "package");
+    mkdirSync(join(pkg, "bin"), { recursive: true });
+    writeFileSync(
+      join(pkg, "bin", "opum-tracker.ts"),
+      '#!/usr/bin/env bun\nconsole.log("1.0.0");\n',
+    );
+    const result = runPackedBin(pkg, ["--version"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe("1.0.0");
+    expect(() => verifyPackedBin(pkg, "1.0.0")).not.toThrow();
+    expect(() => verifyPackedBin(pkg, "2.0.0")).toThrow();
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // OTRK-11: copied from opum-core scripts/prove-staging-run.mjs at 0db8fb93129541519e01c790219f47c0aac1014d; adapted for @opum-ai/tracker.
 // OCORE-19: which run staged the release this verify run is about to read. A run id is an input
-// and an input is not an identity (opum-ai/opum-core is public: a fork or a branch run of a
+// and an input is not an identity (opum-ai/opum-tracker is public: a fork or a branch run of a
 // modified release.yml also sits in a run list). So the run record is READ from the API by the
 // workflow and judged here: it must be run <id>, of THIS repository's release.yml, on main, from
 // a workflow_dispatch, finished and successful. The PROVEN SHA is the run's own head_sha, read

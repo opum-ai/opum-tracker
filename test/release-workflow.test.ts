@@ -59,16 +59,36 @@ test("both release workflows are workflow_dispatch only (no push, PR, tag or sch
   for (const yaml of [release, verifyWf]) {
     const on = onBlock(yaml);
     expect(on).toContain("workflow_dispatch:");
-    for (const event of [
-      "push:",
-      "pull_request:",
-      "pull_request_target:",
-      "workflow_run:",
-      "schedule:",
-      "release:",
-    ])
-      expect(on).not.toContain(event);
+    const events = on
+      .split("\n")
+      .filter((line) => /^  [A-Za-z_]+:/.test(line))
+      .map((line) => line.trim().replace(/:.*/, ""));
+    expect(events).toEqual(["workflow_dispatch"]);
   }
+});
+
+test("the job sets are exactly the release route's jobs", () => {
+  const jobsOf = (yaml: string) => {
+    const lines = yaml.split("\n");
+    const start = lines.findIndex((line) => line === "jobs:");
+    const names: string[] = [];
+    for (let index = start + 1; index < lines.length; index += 1) {
+      const line = lines[index] ?? "";
+      if (/^\S/.test(line)) break;
+      const match = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
+      if (match?.[1]) names.push(match[1]);
+    }
+    return names;
+  };
+  expect(jobsOf(release)).toEqual([
+    "gate",
+    "package",
+    "candidate",
+    "plan",
+    "publish",
+    "next-step",
+  ]);
+  expect(jobsOf(verifyWf)).toEqual(["verify", "finalize"]);
 });
 
 test("every action use is pinned to a full commit SHA", () => {
@@ -103,6 +123,16 @@ test("only the publish job holds the secret, the environment and id-token; it ha
   expect(publish).toContain("environment: npm-release");
   expect(publish).toContain("id-token: write");
   expect(publish).toContain("secrets.NPM_STAGE_TOKEN");
+  expect(publish.match(/secrets\.NPM_STAGE_TOKEN/g)?.length).toBe(2);
+  expect(publish).toContain(
+    "permissions:\n      contents: read\n      id-token: write",
+  );
+  expect(publish).toContain("runs-on: ubuntu-latest");
+  expect(
+    usesLines(publish).map(
+      (line) => /uses: ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@/.exec(line)?.[1],
+    ),
+  ).toEqual(["actions/setup-node", "actions/download-artifact"]);
   expect(publish).not.toContain("actions/checkout");
   expect(publish).not.toContain("scripts/");
   expect(publish).not.toContain("bun install");
@@ -111,10 +141,14 @@ test("only the publish job holds the secret, the environment and id-token; it ha
     expect(block).not.toContain("secrets.");
     expect(block).not.toContain("environment:");
     expect(block).not.toContain("id-token: write");
+    expect(block).toContain("runs-on: ubuntu-latest");
   }
+  expect(jobBlock(release, "gate")).toContain("actions: read");
+  expect(jobBlock(release, "package")).toContain("attestations: read");
   const candidate = jobBlock(release, "candidate");
   expect(candidate).toContain("id-token: write");
   expect(candidate).toContain("attestations: write");
+  expect(candidate).toContain("runs-on: ubuntu-latest");
   expect(candidate).not.toContain("secrets.");
   expect(candidate).not.toContain("environment:");
   expect(candidate).not.toContain("npm stage");
@@ -134,6 +168,10 @@ test("the candidate job packs and attests but reaches no stage, publish or regis
   expect(candidate).toContain("candidate-receipt/candidate-receipt.json");
   expect(candidate).toContain("name: candidate-tarballs");
   expect(candidate).toContain("name: candidate-receipt");
+  expect(candidate).toContain('test "$PROVEN" = "$GITHUB_SHA"');
+  expect(candidate).toMatch(
+    /bun run typecheck\n\s+bun test\n\s+node scripts\/check-package\.mjs\n/,
+  );
   expect(candidate).not.toContain("npm stage");
   expect(candidate).not.toContain("NPM_STAGE_TOKEN");
   expect(candidate).not.toContain("npm-release");
@@ -162,10 +200,25 @@ test("the package job proves the tracked CI run and removes private only in its 
   expect(pkg).toContain('prepare-release-manifest.mjs "$VERSION"');
   expect(pkg).toContain('check-package.mjs --release "$VERSION"');
   expect(pkg).toContain("bun scripts/smoke-packed.mjs");
-  expect(pkg).toContain("node scripts/check-package.mjs");
+  expect(pkg).toMatch(
+    /bun run typecheck\n\s+bun test\n\s+node scripts\/check-package\.mjs\n/,
+  );
   expect(jobBlock(release, "gate")).toContain(
     "prove-run.mjs --runs-json runs.json --path .github/workflows/ci.yml",
   );
+});
+
+test("the plan job re-proves the SHA, re-verifies the tarball and preflights the main-only environment", () => {
+  const plan = jobBlock(release, "plan");
+  expect(plan).toContain('test "$PROVEN" = "$GITHUB_SHA"');
+  expect(plan).toContain("release-plan.mjs inputs --version");
+  expect(plan).toContain("release-plan.mjs tarball");
+  expect(plan).toContain("release-plan.mjs plan --version");
+  expect(plan).toContain("/environments/npm-release");
+  expect(plan).toContain("release-plan.mjs environment");
+  expect(plan).toContain("deployment-branch-policies");
+  expect(plan).not.toContain("secrets.");
+  expect(plan).not.toContain("NPM_STAGE_TOKEN");
 });
 
 test("the publish job stages with the DEC-331 flags and pins npm 12.2.3 and node 22.24.0", () => {
@@ -224,14 +277,18 @@ test("the packed member set in the credential job equals check-package's EXPECTE
 
 test("release-verify checks G3, cross-checks the candidate declaration and tags only after verify", () => {
   const verify = jobBlock(verifyWf, "verify");
+  expect(verify).toContain('if [[ "$REF" != "refs/heads/main" ]]');
   expect(verify).toContain(
     'verify-attestation.mjs --spec "@opum-ai/tracker@$VERSION"',
   );
   expect(verify).toContain("check-candidate-declaration.mjs");
   expect(verify).toContain("verify-release-receipt.mjs");
   expect(verify).toContain("prove-staging-run.mjs");
+  expect(verify).toContain('gh api "repos/$REPO/actions/runs/$RUN_ID"');
   const finalize = jobBlock(verifyWf, "finalize");
   expect(finalize).toContain("needs: verify");
+  expect(finalize).toContain("ref: ${{ needs.verify.outputs.tag_sha }}");
+  expect(finalize).toContain("PROVEN: ${{ needs.verify.outputs.tag_sha }}");
   expect(finalize).toContain('git tag "v$VERSION" "$PROVEN"');
   expect(finalize).toContain('git push origin "refs/tags/v$VERSION"');
   expect(finalize).toContain("peel to the bound commit");

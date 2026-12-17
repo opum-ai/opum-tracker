@@ -17,12 +17,17 @@
 //   - the packed bin exits 0 and prints the manifest version.
 //
 // Deliberately adapted from core: core's package exists to run under Node with
-// no dependencies and scans for Node built-ins via the TypeScript AST. Tracker
-// declares zod and runs on Bun, so the scan here is a source-text import check
-// against the declared dependency set and the runtime assertion requires Bun.
+// no dependencies. Tracker declares zod and runs on Bun. The import scan is
+// still a TypeScript AST walk (the typescript devDependency is installed before
+// this script runs; if it cannot be loaded this module throws rather than
+// skipping the scan), so side-effect imports, non-literal `import()`/`require()`
+// calls and comments/strings are classified the way the parser sees them, not
+// by a text pattern. Every dependency field other than `dependencies` must be
+// absent or empty, and `dependencies` may name only the allowed set.
 //
 // It publishes nothing and runs no lifecycle script (`--ignore-scripts`).
 import { execFile as execFileCallback, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import {
   existsSync,
   lstatSync,
@@ -36,7 +41,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { assertFileList } from "./check-package.mjs";
@@ -50,6 +55,25 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 /** The runtime dependencies the published package may declare (OTRK-1, OTRK-11). */
 export const ALLOWED_DEPENDENCIES = Object.freeze(["zod"]);
 
+/** Dependency fields other than `dependencies`; each must be absent or empty. */
+const OTHER_DEPENDENCY_FIELDS = Object.freeze([
+  "optionalDependencies",
+  "peerDependencies",
+  "bundledDependencies",
+  "bundleDependencies",
+]);
+
+/** Names the scan refuses wherever a bare Identifier appears. */
+const DENIED_IDENTIFIERS = Object.freeze([
+  "require",
+  "eval",
+  "Function",
+  "createRequire",
+  "getBuiltinModule",
+  "dlopen",
+  "_load",
+]);
+
 /** The one hashbang the packed bin may carry. */
 export const ALLOWED_HASHBANG = "#!/usr/bin/env bun";
 
@@ -57,6 +81,40 @@ export const ALLOWED_HASHBANG = "#!/usr/bin/env bun";
 export function assertBunRuntime() {
   if (process.versions.bun === undefined)
     throw new Error("the packed smoke must run under Bun, not Node");
+}
+
+/** The typescript entry point of the repository's own install. */
+export function resolveTypescriptPath(projectRoot = root) {
+  return createRequire(join(projectRoot, "package.json")).resolve("typescript");
+}
+
+/** Refuse a typescript resolved from outside the repository's install. */
+export function assertTypescriptUnder(projectRoot, resolvedPath) {
+  const prefix = join(resolve(projectRoot), "node_modules") + sep;
+  if (!resolve(resolvedPath).startsWith(prefix))
+    throw new Error(
+      `typescript resolved to ${resolvedPath}, outside ${prefix}; the packed smoke must use the repository's own install`,
+    );
+  return resolvedPath;
+}
+
+function typescriptLoadError(error) {
+  return new Error(
+    `the packed smoke needs the typescript devDependency from this repository's install, and it could not be loaded: ${error instanceof Error ? error.message : String(error)}. Run the repository install before this check; it must not be skipped.`,
+  );
+}
+
+let ts;
+try {
+  ts = (
+    await import(
+      pathToFileURL(
+        assertTypescriptUnder(root, resolveTypescriptPath(root)),
+      ).href
+    )
+  ).default;
+} catch (error) {
+  throw typescriptLoadError(error);
 }
 
 /** The packed tree's file list, exactly as `npm pack` lays it out. */
@@ -71,20 +129,70 @@ export function filesUnder(dir) {
 }
 
 /**
- * Every module specifier a shipped TypeScript source imports, textually. The
- * shipped sources use static `import ... from "x"` / `export ... from "x"` and
- * `import("x")` forms; a relative specifier resolves inside the package, a bare
- * one must be a declared runtime dependency or a node: builtin.
+ * Every module specifier a shipped source loads, by a TypeScript AST walk. A
+ * parse error is refused. Import/export declarations and `import("x")` /
+ * `require("x")` calls with one string literal are classified; a side-effect
+ * import (`import "x"`) is an ImportDeclaration with a literal specifier and is
+ * captured; a non-literal dynamic `import()` or `require()` call, an `import =`
+ * declaration, and any Identifier named require/eval/Function/createRequire/
+ * getBuiltinModule/dlopen/_load outside a literal require callee are refused.
+ * Comments and string contents are never identifiers, so prose cannot trip it.
  */
-export function importSpecifiersOf(source) {
+export function importSpecifiersOf(source, label = "<source>") {
+  const file = ts.createSourceFile(
+    label,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  if (!Array.isArray(file.parseDiagnostics))
+    throw new Error(`${label}: typescript no longer exposes parseDiagnostics; refusing`);
+  if (file.parseDiagnostics.length > 0) {
+    const position = Math.max(0, file.parseDiagnostics[0].start ?? 0);
+    throw new Error(`${label}:${position}: a parse error, so the scan cannot classify the file`);
+  }
   const found = [];
-  const patterns = [
-    /\bfrom\s+["']([^"']+)["']/g,
-    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-    /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
-  ];
-  for (const pattern of patterns)
-    for (const match of source.matchAll(pattern)) found.push(match[1]);
+  const allowedCallees = new Set();
+  const refuse = (node, reason) => {
+    throw new Error(`${label}:${Math.max(0, node.getStart(file))}: ${reason}`);
+  };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node)) {
+      const specifier = node.moduleSpecifier;
+      if (!ts.isStringLiteral(specifier))
+        refuse(node, "a module specifier that is not a string literal the scan cannot classify");
+      found.push(specifier.text);
+    } else if (ts.isExportDeclaration(node)) {
+      const specifier = node.moduleSpecifier;
+      if (specifier !== undefined) {
+        if (!ts.isStringLiteral(specifier))
+          refuse(node, "a module specifier that is not a string literal the scan cannot classify");
+        found.push(specifier.text);
+      }
+    } else if (ts.isImportEqualsDeclaration(node)) {
+      refuse(node, "an import = declaration the scan cannot classify");
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const dynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const literalRequire = ts.isIdentifier(callee) && callee.text === "require";
+      if (dynamicImport || literalRequire) {
+        const [argument, ...extra] = node.arguments;
+        if (extra.length > 0 || argument === undefined || !ts.isStringLiteral(argument))
+          refuse(
+            node,
+            `a non-literal ${dynamicImport ? "import" : "require"}( call, which the scan cannot classify`,
+          );
+        found.push(argument.text);
+        allowedCallees.add(callee);
+      }
+    } else if (ts.isIdentifier(node) && !allowedCallees.has(node)) {
+      if (DENIED_IDENTIFIERS.includes(node.text))
+        refuse(node, `a ${node.text} reference the scan cannot classify`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
   return found;
 }
 
@@ -103,30 +211,50 @@ export function isAllowedSpecifier(specifier, fromFile, packageDir, dependencies
 }
 
 /**
- * Pure scan of an extracted package directory: the declared dependencies are
- * exactly the allowed set, the bin hashbang is Bun, and every import in the
- * shipped sources is relative, a node: builtin, or a declared dependency.
- * Returns the number of source files scanned so a caller can refuse a
- * zero-input pass.
+ * The packed manifest's runtime dependencies, refusing every other dependency
+ * field (optional, peer, bundled) and any dependency outside the allowed set.
+ */
+export function declaredDependencies(manifest) {
+  for (const field of OTHER_DEPENDENCY_FIELDS) {
+    const value = manifest[field];
+    if (value !== undefined && value !== null && typeof value === "object" && Object.keys(value).length > 0)
+      throw new Error(`the packed manifest declares ${field}; tracker allows no ${field}`);
+    if (value !== undefined && value !== null && typeof value !== "object")
+      throw new Error(`the packed manifest's ${field} is not an object; refusing`);
+  }
+  const raw = manifest.dependencies;
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw))
+    throw new Error("the packed manifest's dependencies is not an object; refusing");
+  const dependencies = {};
+  for (const [name, version] of Object.entries(raw)) {
+    if (!ALLOWED_DEPENDENCIES.includes(name))
+      throw new Error(`the packed manifest declares the dependency ${JSON.stringify(name)}, which is not an allowed tracker runtime dependency`);
+    if (typeof version !== "string")
+      throw new Error(`the packed manifest's dependency ${JSON.stringify(name)} version is not a string; refusing`);
+    dependencies[name] = version;
+  }
+  return dependencies;
+}
+
+/**
+ * Pure scan of an extracted package directory: only the allowed dependencies
+ * are declared, the bin hashbang is Bun, and every import in the shipped
+ * sources is relative, a node: builtin, or a declared dependency. Returns the
+ * number of source files scanned so a caller can refuse a zero-input pass.
  */
 export function scanPackedTree(packageDir) {
   const dir = resolve(packageDir);
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-  const dependencies =
-    manifest.dependencies !== null && typeof manifest.dependencies === "object" && !Array.isArray(manifest.dependencies)
-      ? manifest.dependencies
-      : {};
-  for (const name of Object.keys(dependencies))
-    if (!ALLOWED_DEPENDENCIES.includes(name))
-      throw new Error(`the packed manifest declares the dependency ${JSON.stringify(name)}, which is not an allowed tracker runtime dependency`);
+  const dependencies = declaredDependencies(manifest);
   const bin = readFileSync(join(dir, "bin", "opum-tracker.ts"), "utf8").split("\n")[0].replace(/\r$/, "");
   if (bin !== ALLOWED_HASHBANG)
     throw new Error(`the packed bin's hashbang is ${JSON.stringify(bin)}, expected ${JSON.stringify(ALLOWED_HASHBANG)}`);
-  const sources = filesUnder(dir).filter((file) => file.endsWith(".ts"));
+  const sources = filesUnder(dir).filter((file) => /\.(c|m)?[jt]sx?$/.test(file));
   if (sources.length === 0) throw new Error("the packed tree has no TypeScript sources");
   for (const file of sources) {
     const label = relative(dir, file).split(sep).join("/");
-    for (const specifier of importSpecifiersOf(readFileSync(file, "utf8")))
+    for (const specifier of importSpecifiersOf(readFileSync(file, "utf8"), label))
       if (!isAllowedSpecifier(specifier, file, dir, dependencies))
         throw new Error(
           `${label}: loads ${JSON.stringify(specifier)}, which is not a relative file inside the package, a node: builtin, or a declared dependency`,
@@ -157,10 +285,7 @@ export function assertPackedTree(packageDir) {
  * a dependency.
  */
 export function linkPackedDependencies(packageDir, sourceNodeModules, manifest) {
-  const dependencies =
-    manifest.dependencies !== null && typeof manifest.dependencies === "object" && !Array.isArray(manifest.dependencies)
-      ? manifest.dependencies
-      : {};
+  const dependencies = declaredDependencies(manifest);
   const target = join(resolve(packageDir), "..", "node_modules");
   mkdirSync(target, { recursive: true });
   for (const [name, range] of Object.entries(dependencies)) {
@@ -182,11 +307,15 @@ export function linkPackedDependencies(packageDir, sourceNodeModules, manifest) 
   return Object.keys(dependencies).length;
 }
 
-/** Run the packed bin under Bun with the extracted package as its cwd. */
+/**
+ * Run the packed bin under Bun with the extracted package as its cwd and an
+ * EMPTY PATH (as core's Node smoke did): the bin must need no external helper
+ * found on the runner. Bun itself is process.execPath, an absolute path.
+ */
 export function runPackedBin(packageDir, args) {
   return spawnSync(process.execPath, [join(packageDir, "bin", "opum-tracker.ts"), ...args], {
     cwd: packageDir,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
+    env: { PATH: "", HOME: process.env.HOME ?? "" },
     encoding: "utf8",
   });
 }

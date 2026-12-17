@@ -18,10 +18,11 @@ name: Release
 #          then fixes the PROVEN SHA (the dispatched sha) every later job checks
 #          out. In release mode it also proves WHICH CI run built the dispatched
 #          commit (the which-run proof, DEC-331 (a4)(i)).
-# package: builds at the PROVEN SHA, runs the source gates, removes
-#          `"private": true` and sets the release version in ITS OWN CHECKOUT
-#          (dev is never edited), checks that copy in release mode, packs it and
-#          uploads the tarball with its sha512 and exports the artifact id. With
+# package: checks out the PROVEN SHA (tracker has no build step), runs the source
+#          gates, removes `"private": true` and sets the release version in ITS
+#          OWN CHECKOUT (dev is never edited), checks that copy in release mode,
+#          packs it and uploads the tarball with its sha512 and exports the
+#          artifact id. With
 #          candidate_run_id set it does NOT pack: it downloads the candidate run's
 #          stored tarball and receipt, verifies the sha512, the attestation and
 #          the candidate commit's reachability from main, and stages those exact
@@ -30,8 +31,8 @@ name: Release
 #          the tarball by the producer's artifact id, runs the registry plan and the
 #          environment preflight, and outputs the validated values (no secret).
 # candidate: OCORE-40 (DEC-317 Q11, (a13)) - the pack-only mode. Dispatched with
-#          mode: candidate from a NAMED BRANCH ref and no tag, it builds and packs
-#          the tarball at the dispatched SHA at the EXACT release version (1.0.0)
+#          mode: candidate from a NAMED BRANCH ref and no tag, it runs the checks
+#          and packs the tarball at the dispatched SHA at the EXACT release version (1.0.0)
 #          for a qualifying candidate, or 1.0.0-rc.N for plumbing that can never
 #          qualify. It attests the packed bytes (attest-build-provenance), writes
 #          candidate-receipt.json by hashing the bytes it uploads (a mismatch
