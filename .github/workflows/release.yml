@@ -1,0 +1,957 @@
+name: Release
+# OTRK-11: copied from opum-core .github/workflows/release.yml at 0db8fb93129541519e01c790219f47c0aac1014d
+# and adapted for @opum-ai/tracker (package name, tarball and artifact
+# names, no build step, Bun packed smoke, tracker package content list).
+
+# OCORE-17 and OCORE-18 (slices of OCORE-7; DEC-331, ODOC-664, tag at finalize
+# per opum-ai/opum-doc#2330; OCORE-24, DEC-331 (a7): option B; OCORE-40 and
+# OCORE-43, DEC-317 (a13): the pack-only candidate and release-from-candidate).
+# Only the PUBLISH job holds a secret and the npm-release environment, and it has
+# NO checkout and runs NO repository code. The candidate job holds id-token and
+# attestations, write, used ONLY by the pinned attest-build-provenance step, and
+# no secret, environment or registry write. OCORE-24 PR 2 removed the publish
+# job's fail-closed first step once the route-complete test proved every route
+# leg. Manual dispatch only (release from main, a candidate from a named branch
+# ref), so committing or tagging can never start a release.
+#
+# gate:    resolves the mode and refuses a ref or version that mode does not admit,
+#          then fixes the PROVEN SHA (the dispatched sha) every later job checks
+#          out. In release mode it also proves WHICH CI run built the dispatched
+#          commit (the which-run proof, DEC-331 (a4)(i)).
+# package: builds at the PROVEN SHA, runs the source gates, removes
+#          `"private": true` and sets the release version in ITS OWN CHECKOUT
+#          (dev is never edited), checks that copy in release mode, packs it and
+#          uploads the tarball with its sha512 and exports the artifact id. With
+#          candidate_run_id set it does NOT pack: it downloads the candidate run's
+#          stored tarball and receipt, verifies the sha512, the attestation and
+#          the candidate commit's reachability from main, and stages those exact
+#          bytes (OCORE-43, DEC-317 (a13) Q2 A).
+# plan:    checks out the proven SHA, re-proves it is the dispatched SHA, re-verifies
+#          the tarball by the producer's artifact id, runs the registry plan and the
+#          environment preflight, and outputs the validated values (no secret).
+# candidate: OCORE-40 (DEC-317 Q11, (a13)) - the pack-only mode. Dispatched with
+#          mode: candidate from a NAMED BRANCH ref and no tag, it builds and packs
+#          the tarball at the dispatched SHA at the EXACT release version (1.0.0)
+#          for a qualifying candidate, or 1.0.0-rc.N for plumbing that can never
+#          qualify. It attests the packed bytes (attest-build-provenance), writes
+#          candidate-receipt.json by hashing the bytes it uploads (a mismatch
+#          refuses), and uploads candidate-tarballs and candidate-receipt (45-day
+#          retention). package/plan/publish/next-step are gated on mode == release,
+#          so no stage, publish, registry WRITE, environment or secret is reachable
+#          from it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "release stages a stored candidate (candidate_run_id) or packs at main; candidate packs and attests a tarball from a named branch at the exact release version (or 1.0.0-rc.N for plumbing) and reaches no stage, publish, registry write, environment or secret step (OCORE-40 and OCORE-43, DEC-317 a13)."
+        type: choice
+        options:
+          - release
+          - candidate
+        default: release
+      version:
+        description: "The release version: 1.0.0 (the qualifying candidate, or promotion) or 1.0.0-rc.N (release staging of an rc, or a plumbing candidate). N is a positive integer with no leading zero, never written into a package."
+        type: string
+        required: true
+      tag:
+        description: "The dist-tag in release mode: release-candidate stages a 1.0.0-rc.N or the candidate's 1.0.0; latest stages the stable 1.0.0 for promotion. Both refuse an absent prior latest. Ignored in candidate mode."
+        type: choice
+        options:
+          - release-candidate
+          - latest
+        default: release-candidate
+      candidate_run_id:
+        description: "Release mode only: the id of the candidate run whose stored tarball is staged instead of re-packing. Empty packs at the dispatched main commit as before."
+        type: string
+        default: ""
+      candidate_n:
+        description: "Candidate mode only: the candidate's label, a positive integer recorded in the run summary. It never enters the package or the receipt; the run id and the integrity set identify the candidate."
+        type: string
+        default: ""
+
+# Read-only by default. The gate and plan jobs add `actions: read`. Only
+# the publish job has `id-token: write`, an `environment:` and a secret, and the
+# secret is read in exactly two of its steps (`npm stage list`, `npm stage publish`).
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (which-run proof)
+    # GITHUB-HOSTED ONLY (opum-tracker is public).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proven_sha: ${{ steps.resolve.outputs.proven_sha }}
+      mode: ${{ steps.resolve.outputs.mode }}
+    steps:
+      - name: Resolve the mode, and refuse a ref or version that mode does not admit
+        id: resolve
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          N: ${{ inputs.candidate_n }}
+        run: |
+          # An untrusted value is escaped before it reaches a workflow command:
+          # %q makes it one line, and a literal % would start an escape sequence.
+          safe() { local q; q="$(printf '%q' "$1")"; printf '%s' "${q//%/%25}"; }
+          case "$MODE" in
+            release)
+              # The staged publish path is main only (DEC-331 a7).
+              if [[ "$REF" != "refs/heads/main" ]]; then
+                echo "::error::release.yml must be dispatched from main, not $(safe "$REF")"
+                exit 1
+              fi
+              if ! [[ $VERSION =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]]; then
+                echo "::error::version $(safe "$VERSION") is not 1.0.0 or 1.0.0-rc.N"
+                exit 1
+              fi
+              ;;
+            candidate)
+              # A candidate is packed from a NAMED BRANCH ref, never a tag ref
+              # (DEC-317 a13). It reaches no registry write: the release-only jobs are
+              # gated on mode == release below.
+              if [[ "$REF" == refs/tags/* ]]; then
+                echo "::error::a candidate must be dispatched from a named branch ref, never a tag: $(safe "$REF")"
+                exit 1
+              fi
+              if [[ "$REF" != refs/heads/* ]]; then
+                echo "::error::a candidate must be dispatched from a named branch ref (refs/heads/<name>), not $(safe "$REF")"
+                exit 1
+              fi
+              if ! [[ $VERSION =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]]; then
+                echo "::error::a candidate version $(safe "$VERSION") is not 1.0.0 (the qualifying release version) or 1.0.0-rc.N (plumbing only)"
+                exit 1
+              fi
+              if [ -z "$N" ]; then
+                echo "::error::a candidate dispatch needs candidate_n, the candidate label N its receipt carries"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::mode $(safe "$MODE") is not release or candidate"
+              exit 1
+              ;;
+          esac
+          if [ -n "$CANDIDATE_RUN_ID" ] && ! [[ $CANDIDATE_RUN_ID =~ ^[1-9][0-9]{0,17}$ ]]; then
+            echo "::error::candidate_run_id $(safe "$CANDIDATE_RUN_ID") is not a plain positive integer"
+            exit 1
+          fi
+          if [ -n "$CANDIDATE_RUN_ID" ] && [ "$MODE" != release ]; then
+            echo "::error::candidate_run_id is release-mode only; a candidate dispatch packs and attests its own bytes"
+            exit 1
+          fi
+          if [ -n "$N" ] && ! [[ $N =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::candidate_n $(safe "$N") is not a positive integer"
+            exit 1
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the dispatched sha $(safe "$SHA") is not 40 lowercase hex characters"
+            exit 1
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "proven_sha=$SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Prove which CI run built this commit (release mode only; DEC-331 (a4)(i))
+        if: steps.resolve.outputs.mode == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" --jq '.workflow_runs' > runs.json
+          node scripts/prove-run.mjs --runs-json runs.json --path .github/workflows/ci.yml \
+            --event push --head-repository "$REPO" --head-sha "$SHA" | tee proof.txt
+
+  package:
+    name: package (at the proven SHA)
+    needs: gate
+    if: needs.gate.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # With candidate_run_id set, the job downloads another run's artifacts and
+      # reads its attestations; nothing here holds a secret or an id-token.
+      actions: read
+      attestations: read
+    outputs:
+      tarball_sha512: ${{ steps.pack.outputs.tarball_sha512 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.gate.outputs.proven_sha }}
+          persist-credentials: false
+          # Full history: release-from-candidate proves the candidate's commit is
+          # reachable from main (git merge-base --is-ancestor), which a shallow clone cannot.
+          fetch-depth: 0
+      - name: Check out the proven SHA, not a moved ref
+        shell: bash
+        env:
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+        run: test "$(git rev-parse HEAD)" = "$PROVEN"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: inputs.candidate_run_id == ''
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: inputs.candidate_run_id == ''
+        with:
+          node-version: 22
+      - name: Install the exact npm pin that carries `npm stage` (DEC-331, G2)
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        run: npm install -g npm@12.2.3 --ignore-scripts
+      - name: Assert `npm stage` is present, by presence and not by version (G2)
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        run: node scripts/assert-npm-stage.mjs
+      - name: Install, typecheck, test and check the package content on dev's own manifest
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+          node scripts/check-package.mjs
+      - name: Prepare the release copy (remove private, set the version)
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/prepare-release-manifest.mjs "$VERSION"
+      - name: Check the release copy and smoke the packed bytes
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/check-package.mjs --release "$VERSION"
+          bun scripts/smoke-packed.mjs
+      - name: Pack the release tarball (its digest is recorded after staging)
+        if: inputs.candidate_run_id == ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir release-out
+          npm pack --ignore-scripts --pack-destination release-out
+          test -f "release-out/opum-ai-tracker-${VERSION}.tgz"
+      - name: Download the candidate run's stored tarballs
+        if: inputs.candidate_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-tarballs
+          path: candidate-dl
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download the candidate run's receipt
+        if: inputs.candidate_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-receipt
+          path: candidate-receipt-dl
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify the stored candidate against its receipt and stage those bytes (no re-pack)
+        if: inputs.candidate_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" || { echo "::error::could not read main; the staging head cannot be proven on main"; exit 1; }
+          gh api "repos/$REPOSITORY/actions/runs/$CANDIDATE_RUN_ID" > candidate-run.json || { echo "::error::could not read the candidate run record; refusing"; exit 1; }
+          node scripts/verify-candidate.mjs \
+            --receipt candidate-receipt-dl/candidate-receipt.json \
+            --run-json candidate-run.json \
+            --tarball "candidate-dl/opum-ai-tracker-${VERSION}.tgz" \
+            --repository "$REPOSITORY" \
+            --run-id "$CANDIDATE_RUN_ID" \
+            --sha "$PROVEN" \
+            --version "$VERSION" \
+            --reachable-from "$PROVEN" \
+            --head-reachable-from origin/main \
+            --out release-out
+      - name: Verify the stored bytes' signed attestation (signed by a run that ran at the candidate's SHA)
+        if: inputs.candidate_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          receipt="candidate-receipt-dl/candidate-receipt.json"
+          tarball="candidate-dl/opum-ai-tracker-${VERSION}.tgz"
+          source_ref="$(/usr/bin/jq -r '.ref' "$receipt")"
+          source_sha="$(/usr/bin/jq -r '.sha' "$receipt")"
+          run_attempt="$(/usr/bin/jq -r '.run_attempt' "$receipt")"
+          /usr/bin/gh attestation verify "$tarball" --repo "$REPOSITORY" \
+            --signer-workflow "$REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$source_ref" --source-digest "$source_sha" --deny-self-hosted-runners --format json > attestation.json
+          # gh emits the certificate's parsed summary, whose runInvocationURI names the run and
+          # attempt; an exact comparison over every result proves the attestation is THIS run's.
+          expected="https://github.com/$REPOSITORY/actions/runs/$CANDIDATE_RUN_ID/attempts/$run_attempt"
+          /usr/bin/jq -e --arg u "$expected" 'length >= 1 and any(.[]; .verificationResult.signature.certificate.runInvocationURI == $u)' attestation.json > /dev/null || { echo "::error::the attestation's certificate does not name the candidate run $CANDIDATE_RUN_ID attempt $run_attempt; refusing"; exit 1; }
+      - name: Upload the stored candidate's receipt for the post-approval verify run
+        if: inputs.candidate_run_id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-candidate-receipt
+          path: candidate-receipt-dl/
+          if-no-files-found: error
+          retention-days: 45
+      - name: Record the sha512 of the tarball that will be uploaded
+        id: pack
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+        run: |
+          tarball="release-out/opum-ai-tracker-${VERSION}.tgz"
+          [ "$(find release-out -mindepth 1)" = "$tarball" ] || { echo "::error::release-out must hold exactly opum-ai-tracker-${VERSION}.tgz; refusing to upload extra or missing files"; exit 1; }
+          sha512="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+          echo "tarball_sha512=$sha512" >> "$GITHUB_OUTPUT"
+          echo "tarball $tarball $sha512 at $PROVEN" >> "$GITHUB_STEP_SUMMARY"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: opum-tracker-release-tarball
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # OCORE-40 (DEC-317 Q11 and (a13)): the pack-only candidate. It runs only when the dispatch
+  # says mode: candidate, and it holds NO secret, NO environment and NO id-token. It builds and
+  # packs the 1.0.0-rc.N tarball at the dispatched SHA, writes the candidate receipt from the
+  # BYTES IT UPLOADS, and uploads two artifacts: candidate-tarballs and candidate-receipt (with
+  # candidate-receipt.json), both retained 45 days. No stage, publish or registry WRITE exists in
+  # this job; the release-only jobs below are gated on mode == release.
+  candidate:
+    name: candidate (pack only)
+    needs: gate
+    if: needs.gate.outputs.mode == 'candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # The signed build attestation is created IN this run, at S (DEC-317 (a13) Q2 A).
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.gate.outputs.proven_sha }}
+          persist-credentials: false
+      - name: Check out the proven SHA, not a moved ref
+        shell: bash
+        env:
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PROVEN"
+          test "$PROVEN" = "$GITHUB_SHA"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Install the exact npm pin the release packer uses (DEC-331, G2)
+        shell: bash
+        run: npm install -g npm@12.2.3 --ignore-scripts
+      - name: Assert the pinned npm is the installed toolchain (G2)
+        shell: bash
+        run: node scripts/assert-npm-stage.mjs
+      - name: Install, typecheck, test and check the package content on the committed manifest
+        shell: bash
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+          node scripts/check-package.mjs
+      - name: Prepare the candidate copy (remove private, set the candidate version)
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/prepare-release-manifest.mjs "$VERSION"
+      - name: Check the candidate copy and smoke the packed bytes
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/check-package.mjs --release "$VERSION"
+          bun scripts/smoke-packed.mjs
+      - name: Pack the candidate tarball and compute its integrity
+        id: pack
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+        run: |
+          mkdir candidate-out
+          npm pack --ignore-scripts --pack-destination candidate-out
+          tarball="candidate-out/opum-ai-tracker-${VERSION}.tgz"
+          test -f "$tarball"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+          echo "tarball $tarball $integrity at $PROVEN" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the packed bytes (signed build provenance at this run's SHA)
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: candidate-out/*.tgz
+      - name: Write the candidate receipt, recomputing the tarball's integrity
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          SHA: ${{ needs.gate.outputs.proven_sha }}
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+          ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
+          N: ${{ inputs.candidate_n }}
+        run: |
+          mkdir candidate-receipt
+          node scripts/candidate-receipt.mjs \
+            --repository "$REPOSITORY" \
+            --workflow-ref "$WORKFLOW_REF" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --ref "$REF" \
+            --sha "$SHA" \
+            --name "@opum-ai/tracker" \
+            --version "$VERSION" \
+            --tarball "candidate-out/opum-ai-tracker-${VERSION}.tgz" \
+            --integrity "$INTEGRITY" \
+            --attestation-id "$ATTESTATION_ID" \
+            --rc "$N" \
+            --out candidate-receipt/candidate-receipt.json
+          echo "candidate n=${N:-unlabelled}; run $RUN_ID; attestation $ATTESTATION_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n```json\n' >> "$GITHUB_STEP_SUMMARY"
+          cat candidate-receipt/candidate-receipt.json >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Re-prove the uploaded bytes are the receipt's bytes
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+        run: |
+          got="sha512-$(openssl dgst -sha512 -binary "candidate-out/opum-ai-tracker-${VERSION}.tgz" | openssl base64 -A)"
+          [[ "$got" == "$INTEGRITY" ]] || { echo "::error::the candidate tarball changed after its receipt was written (sha512 mismatch); refusing"; exit 1; }
+      - name: Upload the candidate tarballs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-tarballs
+          path: candidate-out/
+          if-no-files-found: error
+          retention-days: 45
+      - name: Upload the candidate receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-receipt
+          path: candidate-receipt/
+          if-no-files-found: error
+          retention-days: 45
+
+  # The secret-free job that does every repository-code decision the credential job used to do. It
+  # checks out the proven SHA, re-proves PROVEN == GITHUB_SHA, re-verifies the tarball bytes it
+  # downloads BY THE PRODUCER'S ARTIFACT ID, runs the registry plan and the environment preflight, and
+  # outputs the validated values the credential job re-checks. No environment, id-token or secret.
+  plan:
+    name: plan (inputs, registry plan, environment preflight; no secret)
+    needs: [gate, package]
+    if: needs.gate.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The preflight reads the npm-release environment's policy.
+      actions: read
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      tag: ${{ steps.verify.outputs.tag }}
+      sha512: ${{ steps.verify.outputs.sha512 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.gate.outputs.proven_sha }}
+          persist-credentials: false
+      - name: Check out the proven SHA, and prove the proven SHA is the dispatched SHA that provenance will sign
+        shell: bash
+        env:
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PROVEN"
+          test "$PROVEN" = "$GITHUB_SHA"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: dl
+          merge-multiple: true
+      - name: Verify the downloaded tarball is the package job's bytes (sha512 and manifest), and output the validated values
+        id: verify
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+          PROVEN: ${{ needs.gate.outputs.proven_sha }}
+          SHA512: ${{ needs.package.outputs.tarball_sha512 }}
+        run: |
+          node scripts/release-plan.mjs inputs --version "$VERSION" --tag "$TAG" --proven-sha "$PROVEN" --sha512 "$SHA512"
+          tarball="dl/opum-ai-tracker-${VERSION}.tgz"
+          [ "$(find dl -mindepth 1)" = "$tarball" ] || { echo "::error::dl must hold exactly opum-ai-tracker-${VERSION}.tgz"; exit 1; }
+          got="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+          [[ "$got" == "$SHA512" ]] || { echo "::error::the downloaded tarball is not the package job's bytes (sha512 mismatch)"; exit 1; }
+          names="$(tar -tzf "$tarball")"
+          types="$(tar -tvzf "$tarball" | cut -c1)"
+          if grep -qvE '^[-d]$' <<< "$types"; then echo "::error::the tarball holds a member that is not a plain file or directory; refusing. Nothing was staged."; exit 1; fi
+          if grep -qvE '^package/((([A-Za-z0-9@_+~-]|\.[A-Za-z0-9@_+~-])[A-Za-z0-9@_.+~-]*)/)*(([A-Za-z0-9@_+~-]|\.[A-Za-z0-9@_+~-])[A-Za-z0-9@_.+~-]*)?$' <<< "$names"; then echo "::error::the tarball holds a member outside package/ or with a dot or empty path part; refusing. Nothing was staged."; exit 1; fi
+          [ "$(grep -cx 'package/package.json' <<< "$names")" = 1 ] || { echo "::error::the tarball must hold exactly one package/package.json; refusing. Nothing was staged."; exit 1; }
+          tar -xzOf "$tarball" package/package.json > manifest.json
+          node scripts/release-plan.mjs tarball --manifest manifest.json --version "$VERSION"
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "sha512=$got"
+          } >> "$GITHUB_OUTPUT"
+      - name: Plan against the registry (refuse an absent prior latest, a wrong tag, a live version)
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          status="$(curl -sS --proto =https -o dist-tags.json -w '%{http_code}' 'https://registry.npmjs.org/-/package/@opum-ai%2ftracker/dist-tags')"
+          node scripts/release-plan.mjs plan --version "$VERSION" --tag "$TAG" --status "$status" --dist-tags dist-tags.json
+      - name: Preflight -- npm-release has a custom deployment policy admitting main only (before the credential job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          api="https://api.github.com/repos/$REPO/environments/npm-release"
+          environment_status="$(curl -sS --proto =https -o environment.json -w '%{http_code}' -H @- -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$api" <<< "Authorization: Bearer $GH_TOKEN")"
+          branches_status="$(curl -sS --proto =https -o branch-policies.json -w '%{http_code}' -H @- -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$api/deployment-branch-policies" <<< "Authorization: Bearer $GH_TOKEN")"
+          env -u GH_TOKEN node scripts/release-plan.mjs environment --status "$environment_status" --policy environment.json --branches-status "$branches_status" --branches branch-policies.json
+
+  # DEC-331 (a7), option B (OCORE-24): the ONLY job with a credential, and it has NO checkout and
+  # runs NO repository code: SHA-pinned actions, the version-pinned npm and inline pinned bash only.
+  # Every value it uses reaches it through needs.<job>.outputs and is re-checked inline; the tarball
+  # arrives by the producer's artifact id and is checked against the producer's digest, which the
+  # plan job's own re-verification must equal. Every npm call runs under `env -i` with an exact
+  # NAME=value list, so nothing else the runner sets can reach npm. The environment's main-only
+  # branch restriction is the operator's repository setting (checked by the plan job's preflight).
+  publish:
+    name: publish (npm stage, DEC-331 a7 - no checkout, no repository code)
+    needs: [gate, package, plan]
+    if: needs.gate.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm-release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SHA512: ${{ needs.package.outputs.tarball_sha512 }}
+      PLAN_SHA512: ${{ needs.plan.outputs.sha512 }}
+      ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
+    steps:
+      - name: Re-check the values this job received (presence and grammar)
+        shell: bash
+        run: |
+          safe() { local q; q="$(printf '%q' "$1")"; printf '%s' "${q//%/%25}"; }
+          [[ $VERSION =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::version $(safe "$VERSION") is not 1.0.0 or 1.0.0-rc.N"; exit 1; }
+          [[ $TAG == release-candidate || $TAG == latest ]] || { echo "::error::tag $(safe "$TAG") is not release-candidate or latest"; exit 1; }
+          [[ $SHA512 =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || { echo "::error::the package job's tarball_sha512 $(safe "$SHA512") is empty or malformed"; exit 1; }
+          [[ $PLAN_SHA512 == "$SHA512" ]] || { echo "::error::the plan job's re-verified sha512 is not the package job's digest"; exit 1; }
+          [[ $ARTIFACT_ID =~ ^[0-9]{1,18}$ ]] || { echo "::error::the package job's artifact_id $(safe "$ARTIFACT_ID") is empty or not a number"; exit 1; }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22.24.0"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      # Trust anchor (opum-doc, condition 1 ruling): GitHub's hosted runner image plus SHA-pinned
+      # actions/setup-node provide the node binary. The sha256 check below is an identity and drift
+      # check, NOT a defence against a hostile runner. It is the first node-touch of this job's own
+      # steps (setup-node may print node's version), before any npm `prefix`/`config` call executes it.
+      - name: Verify the pinned node binary before anything runs node (identity/drift check, not a defence)
+        shell: bash
+        run: |
+          node="$(command -v node)"
+          case "$node" in
+            "$RUNNER_TOOL_CACHE"/node/*) ;;
+            *) echo "::error::node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+          esac
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+      - name: Install the exact npm pin that carries `npm stage`, and assert it by presence (DEC-331, G2)
+        shell: bash
+        run: |
+          for name in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::$name is set in the credential job; refusing. Nothing was staged."
+              exit 1
+            fi
+          done
+          if [ -e .npmrc ] || [ -L .npmrc ]; then
+            echo "::error::a .npmrc exists in the working directory; refusing. Nothing was staged."
+            exit 1
+          fi
+          test ! -e .npmrc
+          npm="$(command -v npm)"
+          node="$(command -v node)"
+          for tool in "$npm" "$node"; do
+            case "$tool" in
+              "$RUNNER_TOOL_CACHE"/node/*) ;;
+              *) echo "::error::npm or node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+            esac
+          done
+          bin="${npm%/*}"
+          [ "${node%/*}" = "$bin" ] || { echo "::error::npm and node are not in one toolcache bin directory; refusing. Nothing was staged."; exit 1; }
+          npmroot="$(/usr/bin/readlink -f "$bin/../lib/node_modules/npm")"
+          [ "$(/usr/bin/readlink -f "$npm")" = "$(/usr/bin/readlink -f "$npmroot/bin/npm-cli.js")" ] || { echo "::error::$npm is not the toolcache npm's own bin/npm-cli.js; refusing. Nothing was staged."; exit 1; }
+          clean=(/usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc")
+          [ "$("${clean[@]}" "$npm" prefix)" = "$PWD" ] || { echo "::error::the npm project root is not the empty workspace; refusing. Nothing was staged."; exit 1; }
+          [ "${NPM_CONFIG_USERCONFIG:-}" = "$RUNNER_TEMP/.npmrc" ] && [ "$("${clean[@]}" "$npm" config get userconfig)" = "$RUNNER_TEMP/.npmrc" ] || { echo "::error::the npm userconfig is not setup-node's file; refusing. Nothing was staged."; exit 1; }
+          expected="$(printf '%s\n%s\n%s' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' 'registry=https://registry.npmjs.org/' 'always-auth=false')"
+          [ "$(<"$RUNNER_TEMP/.npmrc")" = "$expected" ] || { echo "::error::the npm userconfig is not exactly setup-node's content; refusing. Nothing was staged."; exit 1; }
+          globalconfig="$("${clean[@]}" "$npm" config get globalconfig)"
+          [ "$globalconfig" = "$("${clean[@]}" "$npm" prefix -g)/etc/npmrc" ] && [ ! -e "$globalconfig" ] && [ ! -e "$npmroot/npmrc" ] || { echo "::error::an npm globalconfig or builtin npmrc is in effect; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/curl -sS --proto =https -o "$RUNNER_TEMP/npm-12.2.3.tgz" 'https://registry.npmjs.org/npm/-/npm-12.2.3.tgz' || { echo "::error::could not fetch the pinned tarball; refusing. Nothing was staged."; exit 1; }
+          npmsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$RUNNER_TEMP/npm-12.2.3.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npmsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the fetched tarball is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          "${clean[@]}" "$npm" install -g "$RUNNER_TEMP/npm-12.2.3.tgz" --ignore-scripts
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+          proof="$(/usr/bin/mktemp -d)"
+          /bin/cp "$RUNNER_TEMP/npm-12.2.3.tgz" "$proof/npm.tgz" || { echo "::error::could not copy the verified npm tarball into a private proof directory; refusing. Nothing was staged."; exit 1; }
+          npsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$proof/npm.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the npm tarball the proof reads is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          tarbins="$(/usr/bin/tar -tzf "$proof/npm.tgz")" || { echo "::error::could not list the verified npm tarball; refusing. Nothing was staged."; exit 1; }
+          tarbin="$(printf '%s\n' "$tarbins" | /usr/bin/grep -E '(^|/)\.bin(/|$)' || true)"
+          [ -z "$tarbin" ] || { echo "::error::the verified npm tarball unexpectedly contains a .bin entry; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzf "$proof/npm.tgz" -C "$proof" || { echo "::error::could not extract the verified tarball; refusing. Nothing was staged."; exit 1; }
+          rc=0
+          out="$(/usr/bin/diff -r --no-dereference "$proof/package" "$npmroot")" || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the installed toolchain tree is not exactly the verified tarball's contents plus npm's bin links (diff exit $rc); refusing. Nothing was staged."; exit 1; }
+          [ "$out" = "Only in $npmroot/node_modules: .bin" ] || { echo "::error::the installed toolchain tree differs from the verified 12.2.3 tarball's contents beyond npm's bin links; refusing. Nothing was staged."; exit 1; }
+          badbin="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 ! -type l)" || { echo "::error::could not inspect npm's bin directory; refusing. Nothing was staged."; exit 1; }
+          [ -z "$badbin" ] || { echo "::error::npm's bin directory holds an entry that is not a symlink; refusing. Nothing was staged."; exit 1; }
+          binlinks="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec /usr/bin/basename {} \; | /usr/bin/sort | /usr/bin/tr '\n' ' ')" || { echo "::error::could not list npm's bin links; refusing. Nothing was staged."; exit 1; }
+          [ "$binlinks" = "arborist cssesc installed-package-contents node-gyp node-which nopt pacote qrcode-terminal semver " ] || { echo "::error::npm's bin links are not exactly the expected nine; refusing. Nothing was staged."; exit 1; }
+          for link in "$npmroot"/node_modules/.bin/*; do case "$(/usr/bin/readlink -f "$link")" in "$npmroot"/node_modules/*) ;; *) echo "::error::an npm bin link escapes the installed npm tree; refusing. Nothing was staged."; exit 1 ;; esac; done
+          rm -rf "$proof"
+          "${clean[@]}" "$npm" stage publish --help > /dev/null || { echo "::error::the stage command is missing from this toolchain. Nothing was staged."; exit 1; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: dl
+          merge-multiple: true
+      - name: Verify the downloaded tarball is the package job's bytes (sha512 against the producer's digest)
+        shell: bash
+        run: |
+          tarball="dl/opum-ai-tracker-${VERSION}.tgz"
+          [ "$(/usr/bin/find dl -mindepth 1)" = "$tarball" ] || { echo "::error::dl must hold exactly opum-ai-tracker-${VERSION}.tgz"; exit 1; }
+          got="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$tarball" | /usr/bin/openssl base64 -A)"
+          [[ "$got" == "$SHA512" ]] || { echo "::error::the downloaded tarball is not the package job's bytes (sha512 mismatch)"; exit 1; }
+          names="$(/usr/bin/tar -tzf "$tarball")"
+          types="$(/usr/bin/tar -tvzf "$tarball" | /usr/bin/cut -c1)"
+          if /usr/bin/grep -qvE '^[-d]$' <<< "$types"; then echo "::error::the tarball holds a member that is not a plain file or directory; refusing. Nothing was staged."; exit 1; fi
+          if /usr/bin/grep -qvE '^package/((([A-Za-z0-9@_+~-]|\.[A-Za-z0-9@_+~-])[A-Za-z0-9@_.+~-]*)/)*(([A-Za-z0-9@_+~-]|\.[A-Za-z0-9@_+~-])[A-Za-z0-9@_.+~-]*)?$' <<< "$names"; then echo "::error::the tarball holds a member outside package/ or with a dot or empty path part; refusing. Nothing was staged."; exit 1; fi
+          [ "$(/usr/bin/grep -cx 'package/package.json' <<< "$names")" = 1 ] || { echo "::error::the tarball must hold exactly one package/package.json; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzOf "$tarball" package/package.json | /usr/bin/jq -e --arg v "$VERSION" '.name == "@opum-ai/tracker" and .version == $v and .publishConfig == {"access": "public"}' > /dev/null || { echo "::error::the packed manifest is not the release copy of @opum-ai/tracker (name, version, publishConfig exactly {access: public}); refusing. Nothing was staged."; exit 1; }
+      - name: Refuse unless npm's node-tar reads the same members as GNU tar, and the manifest npm will publish is the release copy (no secret in this step)
+        shell: bash
+        run: |
+          for name in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::$name is set in the credential job; refusing. Nothing was staged."
+              exit 1
+            fi
+          done
+          if [ -e .npmrc ] || [ -L .npmrc ]; then
+            echo "::error::a .npmrc exists in the working directory; refusing. Nothing was staged."
+            exit 1
+          fi
+          test ! -e .npmrc
+          npm="$(command -v npm)"
+          node="$(command -v node)"
+          for tool in "$npm" "$node"; do
+            case "$tool" in
+              "$RUNNER_TOOL_CACHE"/node/*) ;;
+              *) echo "::error::npm or node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+            esac
+          done
+          bin="${npm%/*}"
+          [ "${node%/*}" = "$bin" ] || { echo "::error::npm and node are not in one toolcache bin directory; refusing. Nothing was staged."; exit 1; }
+          npmroot="$(/usr/bin/readlink -f "$bin/../lib/node_modules/npm")"
+          [ "$(/usr/bin/readlink -f "$npm")" = "$(/usr/bin/readlink -f "$npmroot/bin/npm-cli.js")" ] || { echo "::error::$npm is not the toolcache npm's own bin/npm-cli.js; refusing. Nothing was staged."; exit 1; }
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+          proof="$(/usr/bin/mktemp -d)"
+          /bin/cp "$RUNNER_TEMP/npm-12.2.3.tgz" "$proof/npm.tgz" || { echo "::error::could not copy the verified npm tarball into a private proof directory; refusing. Nothing was staged."; exit 1; }
+          npsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$proof/npm.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the npm tarball the proof reads is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          tarbins="$(/usr/bin/tar -tzf "$proof/npm.tgz")" || { echo "::error::could not list the verified npm tarball; refusing. Nothing was staged."; exit 1; }
+          tarbin="$(printf '%s\n' "$tarbins" | /usr/bin/grep -E '(^|/)\.bin(/|$)' || true)"
+          [ -z "$tarbin" ] || { echo "::error::the verified npm tarball unexpectedly contains a .bin entry; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzf "$proof/npm.tgz" -C "$proof" || { echo "::error::could not extract the verified tarball; refusing. Nothing was staged."; exit 1; }
+          rc=0
+          out="$(/usr/bin/diff -r --no-dereference "$proof/package" "$npmroot")" || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the installed toolchain tree is not exactly the verified tarball's contents plus npm's bin links (diff exit $rc); refusing. Nothing was staged."; exit 1; }
+          [ "$out" = "Only in $npmroot/node_modules: .bin" ] || { echo "::error::the installed toolchain tree differs from the verified 12.2.3 tarball's contents beyond npm's bin links; refusing. Nothing was staged."; exit 1; }
+          badbin="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 ! -type l)" || { echo "::error::could not inspect npm's bin directory; refusing. Nothing was staged."; exit 1; }
+          [ -z "$badbin" ] || { echo "::error::npm's bin directory holds an entry that is not a symlink; refusing. Nothing was staged."; exit 1; }
+          binlinks="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec /usr/bin/basename {} \; | /usr/bin/sort | /usr/bin/tr '\n' ' ')" || { echo "::error::could not list npm's bin links; refusing. Nothing was staged."; exit 1; }
+          [ "$binlinks" = "arborist cssesc installed-package-contents node-gyp node-which nopt pacote qrcode-terminal semver " ] || { echo "::error::npm's bin links are not exactly the expected nine; refusing. Nothing was staged."; exit 1; }
+          for link in "$npmroot"/node_modules/.bin/*; do case "$(/usr/bin/readlink -f "$link")" in "$npmroot"/node_modules/*) ;; *) echo "::error::an npm bin link escapes the installed npm tree; refusing. Nothing was staged."; exit 1 ;; esac; done
+          rm -rf "$proof"
+          clean=(/usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc")
+          [ "$("${clean[@]}" "$npm" prefix)" = "$PWD" ] || { echo "::error::the npm project root is not the empty workspace; refusing. Nothing was staged."; exit 1; }
+          [ "${NPM_CONFIG_USERCONFIG:-}" = "$RUNNER_TEMP/.npmrc" ] && [ "$("${clean[@]}" "$npm" config get userconfig)" = "$RUNNER_TEMP/.npmrc" ] || { echo "::error::the npm userconfig is not setup-node's file; refusing. Nothing was staged."; exit 1; }
+          expected="$(printf '%s\n%s\n%s' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' 'registry=https://registry.npmjs.org/' 'always-auth=false')"
+          [ "$(<"$RUNNER_TEMP/.npmrc")" = "$expected" ] || { echo "::error::the npm userconfig is not exactly setup-node's content; refusing. Nothing was staged."; exit 1; }
+          globalconfig="$("${clean[@]}" "$npm" config get globalconfig)"
+          [ "$globalconfig" = "$("${clean[@]}" "$npm" prefix -g)/etc/npmrc" ] && [ ! -e "$globalconfig" ] && [ ! -e "$npmroot/npmrc" ] || { echo "::error::an npm globalconfig or builtin npmrc is in effect; refusing. Nothing was staged."; exit 1; }
+          tarball="$PWD/dl/opum-ai-tracker-${VERSION}.tgz"
+          work="$RUNNER_TEMP/ocore24-work"
+          rm -rf "$work"
+          mkdir -p "$work"
+          members="$work/members.txt"
+          manifest="$work/manifest.json"
+          ( cd "$work" && /usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "$node" -e 'const fs=require("fs"),path=require("path");const a=process.argv.slice(1);if(!path.isAbsolute(a[0])||!path.isAbsolute(a[1])){console.error("the tarball and npm root must be absolute paths");process.exit(1)}const tar=require(path.join(a[1],"node_modules/tar"));const pacote=require(path.join(a[1],"node_modules/pacote"));(async()=>{const m=[];await tar.t({file:a[0],strict:true,onentry:e=>m.push(e.path)});fs.writeFileSync(a[2],m.map(y=>y+"\n").join(""));const exp=["package/LICENSE","package/README.md","package/bin/opum-tracker.ts","package/package.json","package/src/adapters/data-directory.ts","package/src/adapters/records/codec.ts","package/src/application/current-release.ts","package/src/application/decisions.ts","package/src/application/issues.ts","package/src/application/load-tracker.ts","package/src/application/overview.ts","package/src/application/planner.ts","package/src/application/repository.ts","package/src/cli/error-display.ts","package/src/cli/main.ts","package/src/domain/data-directory.ts","package/src/domain/decision-record.ts","package/src/domain/milestone-record.ts","package/src/domain/question-record.ts","package/src/domain/record-version.ts","package/src/domain/task-record.ts","package/src/server/render.ts","package/src/server/serve.ts","package/src/version.ts"];const g=[...m].sort(),x=[...exp].sort();if(g.length!==x.length||g.some((v,i)=>v!==x[i])){console.error("member set is not the expected package files");process.exit(1)}const p=await pacote.manifest("file:"+path.resolve(a[0]),{fullMetadata:true,fullReadJson:true,cache:path.join(path.dirname(a[2]),"npmcache")});fs.writeFileSync(a[3],JSON.stringify(p));})().catch(e=>{console.error(e&&e.message||e);process.exit(1)});' -- "$tarball" "$npmroot" "$members" "$manifest" ) || { echo "::error::node-tar, pacote or the member-set check refused the tarball; refusing. Nothing was staged."; exit 1; }
+          gnu="$(/usr/bin/tar -tzf "$tarball")" || { echo "::error::GNU tar could not read the tarball; refusing. Nothing was staged."; exit 1; }
+          [ "$gnu" = "$(<"$members")" ] || { echo "::error::node-tar and GNU tar read different members from the tarball; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/jq -e --arg v "$VERSION" '(.name=="@opum-ai/tracker") and (.version==$v) and (.publishConfig=={"access":"public"}) and (has("tag")|not)' "$manifest" > /dev/null || { echo "::error::the manifest pacote reads is not the release copy (name, version, publishConfig exactly {access: public}, no top-level tag); refusing. Nothing was staged."; exit 1; }
+      - name: Guard before the token -- refuse a code-running variable, a committed .npmrc or a foreign npm config (no secret in this step)
+        shell: bash
+        run: |
+          for name in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::$name is set in the credential job; refusing. Nothing was staged."
+              exit 1
+            fi
+          done
+          if [ -e .npmrc ] || [ -L .npmrc ]; then
+            echo "::error::a .npmrc exists in the working directory; refusing. Nothing was staged."
+            exit 1
+          fi
+          test ! -e .npmrc
+          npm="$(command -v npm)"
+          node="$(command -v node)"
+          for tool in "$npm" "$node"; do
+            case "$tool" in
+              "$RUNNER_TOOL_CACHE"/node/*) ;;
+              *) echo "::error::npm or node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+            esac
+          done
+          bin="${npm%/*}"
+          [ "${node%/*}" = "$bin" ] || { echo "::error::npm and node are not in one toolcache bin directory; refusing. Nothing was staged."; exit 1; }
+          npmroot="$(/usr/bin/readlink -f "$bin/../lib/node_modules/npm")"
+          [ "$(/usr/bin/readlink -f "$npm")" = "$(/usr/bin/readlink -f "$npmroot/bin/npm-cli.js")" ] || { echo "::error::$npm is not the toolcache npm's own bin/npm-cli.js; refusing. Nothing was staged."; exit 1; }
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+          proof="$(/usr/bin/mktemp -d)"
+          /bin/cp "$RUNNER_TEMP/npm-12.2.3.tgz" "$proof/npm.tgz" || { echo "::error::could not copy the verified npm tarball into a private proof directory; refusing. Nothing was staged."; exit 1; }
+          npsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$proof/npm.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the npm tarball the proof reads is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          tarbins="$(/usr/bin/tar -tzf "$proof/npm.tgz")" || { echo "::error::could not list the verified npm tarball; refusing. Nothing was staged."; exit 1; }
+          tarbin="$(printf '%s\n' "$tarbins" | /usr/bin/grep -E '(^|/)\.bin(/|$)' || true)"
+          [ -z "$tarbin" ] || { echo "::error::the verified npm tarball unexpectedly contains a .bin entry; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzf "$proof/npm.tgz" -C "$proof" || { echo "::error::could not extract the verified tarball; refusing. Nothing was staged."; exit 1; }
+          rc=0
+          out="$(/usr/bin/diff -r --no-dereference "$proof/package" "$npmroot")" || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the installed toolchain tree is not exactly the verified tarball's contents plus npm's bin links (diff exit $rc); refusing. Nothing was staged."; exit 1; }
+          [ "$out" = "Only in $npmroot/node_modules: .bin" ] || { echo "::error::the installed toolchain tree differs from the verified 12.2.3 tarball's contents beyond npm's bin links; refusing. Nothing was staged."; exit 1; }
+          badbin="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 ! -type l)" || { echo "::error::could not inspect npm's bin directory; refusing. Nothing was staged."; exit 1; }
+          [ -z "$badbin" ] || { echo "::error::npm's bin directory holds an entry that is not a symlink; refusing. Nothing was staged."; exit 1; }
+          binlinks="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec /usr/bin/basename {} \; | /usr/bin/sort | /usr/bin/tr '\n' ' ')" || { echo "::error::could not list npm's bin links; refusing. Nothing was staged."; exit 1; }
+          [ "$binlinks" = "arborist cssesc installed-package-contents node-gyp node-which nopt pacote qrcode-terminal semver " ] || { echo "::error::npm's bin links are not exactly the expected nine; refusing. Nothing was staged."; exit 1; }
+          for link in "$npmroot"/node_modules/.bin/*; do case "$(/usr/bin/readlink -f "$link")" in "$npmroot"/node_modules/*) ;; *) echo "::error::an npm bin link escapes the installed npm tree; refusing. Nothing was staged."; exit 1 ;; esac; done
+          rm -rf "$proof"
+          clean=(/usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc")
+          [ "$("${clean[@]}" "$npm" prefix)" = "$PWD" ] || { echo "::error::the npm project root is not the empty workspace; refusing. Nothing was staged."; exit 1; }
+          [ "${NPM_CONFIG_USERCONFIG:-}" = "$RUNNER_TEMP/.npmrc" ] && [ "$("${clean[@]}" "$npm" config get userconfig)" = "$RUNNER_TEMP/.npmrc" ] || { echo "::error::the npm userconfig is not setup-node's file; refusing. Nothing was staged."; exit 1; }
+          expected="$(printf '%s\n%s\n%s' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' 'registry=https://registry.npmjs.org/' 'always-auth=false')"
+          [ "$(<"$RUNNER_TEMP/.npmrc")" = "$expected" ] || { echo "::error::the npm userconfig is not exactly setup-node's content; refusing. Nothing was staged."; exit 1; }
+          globalconfig="$("${clean[@]}" "$npm" config get globalconfig)"
+          [ "$globalconfig" = "$("${clean[@]}" "$npm" prefix -g)/etc/npmrc" ] && [ ! -e "$globalconfig" ] && [ ! -e "$npmroot/npmrc" ] || { echo "::error::an npm globalconfig or builtin npmrc is in effect; refusing. Nothing was staged."; exit 1; }
+      - name: Require the stage-only token, then skip-check -- refuse to restage an unapproved version
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          for name in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::$name is set in the credential job; refusing. Nothing was staged."
+              exit 1
+            fi
+          done
+          if [ -e .npmrc ] || [ -L .npmrc ]; then
+            echo "::error::a .npmrc exists in the working directory; refusing. Nothing was staged."
+            exit 1
+          fi
+          test ! -e .npmrc
+          npm="$(command -v npm)"
+          node="$(command -v node)"
+          for tool in "$npm" "$node"; do
+            case "$tool" in
+              "$RUNNER_TOOL_CACHE"/node/*) ;;
+              *) echo "::error::npm or node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+            esac
+          done
+          bin="${npm%/*}"
+          [ "${node%/*}" = "$bin" ] || { echo "::error::npm and node are not in one toolcache bin directory; refusing. Nothing was staged."; exit 1; }
+          npmroot="$(/usr/bin/readlink -f "$bin/../lib/node_modules/npm")"
+          [ "$(/usr/bin/readlink -f "$npm")" = "$(/usr/bin/readlink -f "$npmroot/bin/npm-cli.js")" ] || { echo "::error::$npm is not the toolcache npm's own bin/npm-cli.js; refusing. Nothing was staged."; exit 1; }
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+          proof="$(/usr/bin/mktemp -d)"
+          /bin/cp "$RUNNER_TEMP/npm-12.2.3.tgz" "$proof/npm.tgz" || { echo "::error::could not copy the verified npm tarball into a private proof directory; refusing. Nothing was staged."; exit 1; }
+          npsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$proof/npm.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the npm tarball the proof reads is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          tarbins="$(/usr/bin/tar -tzf "$proof/npm.tgz")" || { echo "::error::could not list the verified npm tarball; refusing. Nothing was staged."; exit 1; }
+          tarbin="$(printf '%s\n' "$tarbins" | /usr/bin/grep -E '(^|/)\.bin(/|$)' || true)"
+          [ -z "$tarbin" ] || { echo "::error::the verified npm tarball unexpectedly contains a .bin entry; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzf "$proof/npm.tgz" -C "$proof" || { echo "::error::could not extract the verified tarball; refusing. Nothing was staged."; exit 1; }
+          rc=0
+          out="$(/usr/bin/diff -r --no-dereference "$proof/package" "$npmroot")" || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the installed toolchain tree is not exactly the verified tarball's contents plus npm's bin links (diff exit $rc); refusing. Nothing was staged."; exit 1; }
+          [ "$out" = "Only in $npmroot/node_modules: .bin" ] || { echo "::error::the installed toolchain tree differs from the verified 12.2.3 tarball's contents beyond npm's bin links; refusing. Nothing was staged."; exit 1; }
+          badbin="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 ! -type l)" || { echo "::error::could not inspect npm's bin directory; refusing. Nothing was staged."; exit 1; }
+          [ -z "$badbin" ] || { echo "::error::npm's bin directory holds an entry that is not a symlink; refusing. Nothing was staged."; exit 1; }
+          binlinks="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec /usr/bin/basename {} \; | /usr/bin/sort | /usr/bin/tr '\n' ' ')" || { echo "::error::could not list npm's bin links; refusing. Nothing was staged."; exit 1; }
+          [ "$binlinks" = "arborist cssesc installed-package-contents node-gyp node-which nopt pacote qrcode-terminal semver " ] || { echo "::error::npm's bin links are not exactly the expected nine; refusing. Nothing was staged."; exit 1; }
+          for link in "$npmroot"/node_modules/.bin/*; do case "$(/usr/bin/readlink -f "$link")" in "$npmroot"/node_modules/*) ;; *) echo "::error::an npm bin link escapes the installed npm tree; refusing. Nothing was staged."; exit 1 ;; esac; done
+          rm -rf "$proof"
+          clean=(/usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc")
+          [ "$("${clean[@]}" "$npm" prefix)" = "$PWD" ] || { echo "::error::the npm project root is not the empty workspace; refusing. Nothing was staged."; exit 1; }
+          [ "${NPM_CONFIG_USERCONFIG:-}" = "$RUNNER_TEMP/.npmrc" ] && [ "$("${clean[@]}" "$npm" config get userconfig)" = "$RUNNER_TEMP/.npmrc" ] || { echo "::error::the npm userconfig is not setup-node's file; refusing. Nothing was staged."; exit 1; }
+          expected="$(printf '%s\n%s\n%s' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' 'registry=https://registry.npmjs.org/' 'always-auth=false')"
+          [ "$(<"$RUNNER_TEMP/.npmrc")" = "$expected" ] || { echo "::error::the npm userconfig is not exactly setup-node's content; refusing. Nothing was staged."; exit 1; }
+          globalconfig="$("${clean[@]}" "$npm" config get globalconfig)"
+          [ "$globalconfig" = "$("${clean[@]}" "$npm" prefix -g)/etc/npmrc" ] && [ ! -e "$globalconfig" ] && [ ! -e "$npmroot/npmrc" ] || { echo "::error::an npm globalconfig or builtin npmrc is in effect; refusing. Nothing was staged."; exit 1; }
+          token="$(printf '%s' "${NODE_AUTH_TOKEN:-}" | /usr/bin/tr -d '[:space:]')"
+          case "$token" in
+            ""|undefined|null|XXXXX-XXXXX-XXXXX-XXXXX)
+              echo "::error::the npm-release environment's NPM_STAGE_TOKEN secret is empty or a placeholder. Nothing was staged."
+              exit 1 ;;
+          esac
+          echo "the stage-only token is present (${#token} characters; the value is never printed)"
+          /usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc" "NODE_AUTH_TOKEN=$NODE_AUTH_TOKEN" "$npm" stage list @opum-ai/tracker --json --registry=https://registry.npmjs.org/ --@opum-ai:registry=https://registry.npmjs.org/ > staged.json
+          /usr/bin/env -u NODE_AUTH_TOKEN /usr/bin/jq -e --arg v "$VERSION" 'type == "array" and all(.[]; type == "object" and (.version | type) == "string") and (any(.[]; .version == $v) | not)' staged.json > /dev/null || { echo "::error::the staged list is unreadable or already holds this version; refusing to restage. Nothing was staged."; exit 1; }
+      - name: Stage the tarball with provenance (DEC-331)
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          for name in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::$name is set in the credential job; refusing. Nothing was staged."
+              exit 1
+            fi
+          done
+          if [ -e .npmrc ] || [ -L .npmrc ]; then
+            echo "::error::a .npmrc exists in the working directory; refusing. Nothing was staged."
+            exit 1
+          fi
+          test ! -e .npmrc
+          npm="$(command -v npm)"
+          node="$(command -v node)"
+          for tool in "$npm" "$node"; do
+            case "$tool" in
+              "$RUNNER_TOOL_CACHE"/node/*) ;;
+              *) echo "::error::npm or node does not resolve into the runner toolcache's node; refusing. Nothing was staged."; exit 1 ;;
+            esac
+          done
+          bin="${npm%/*}"
+          [ "${node%/*}" = "$bin" ] || { echo "::error::npm and node are not in one toolcache bin directory; refusing. Nothing was staged."; exit 1; }
+          npmroot="$(/usr/bin/readlink -f "$bin/../lib/node_modules/npm")"
+          [ "$(/usr/bin/readlink -f "$npm")" = "$(/usr/bin/readlink -f "$npmroot/bin/npm-cli.js")" ] || { echo "::error::$npm is not the toolcache npm's own bin/npm-cli.js; refusing. Nothing was staged."; exit 1; }
+          got="$(/usr/bin/openssl dgst -sha256 -binary "$node" | /usr/bin/openssl base64 -A)"
+          [ "$got" = "cuIdSZfN8dG0BGoC0thVal765tHXNNB3Z0vGseg6EX4=" ] || { echo "::error::the toolcache Node 22.24.0 binary is not the pinned linux-x64 build (sha256 mismatch); refusing. Nothing was staged."; exit 1; }
+          proof="$(/usr/bin/mktemp -d)"
+          /bin/cp "$RUNNER_TEMP/npm-12.2.3.tgz" "$proof/npm.tgz" || { echo "::error::could not copy the verified npm tarball into a private proof directory; refusing. Nothing was staged."; exit 1; }
+          npsha="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$proof/npm.tgz" | /usr/bin/openssl base64 -A)"
+          [ "$npsha" = "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==" ] || { echo "::error::the npm tarball the proof reads is not the pinned bytes (sha512 mismatch); refusing. Nothing was staged."; exit 1; }
+          tarbins="$(/usr/bin/tar -tzf "$proof/npm.tgz")" || { echo "::error::could not list the verified npm tarball; refusing. Nothing was staged."; exit 1; }
+          tarbin="$(printf '%s\n' "$tarbins" | /usr/bin/grep -E '(^|/)\.bin(/|$)' || true)"
+          [ -z "$tarbin" ] || { echo "::error::the verified npm tarball unexpectedly contains a .bin entry; refusing. Nothing was staged."; exit 1; }
+          /usr/bin/tar -xzf "$proof/npm.tgz" -C "$proof" || { echo "::error::could not extract the verified tarball; refusing. Nothing was staged."; exit 1; }
+          rc=0
+          out="$(/usr/bin/diff -r --no-dereference "$proof/package" "$npmroot")" || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the installed toolchain tree is not exactly the verified tarball's contents plus npm's bin links (diff exit $rc); refusing. Nothing was staged."; exit 1; }
+          [ "$out" = "Only in $npmroot/node_modules: .bin" ] || { echo "::error::the installed toolchain tree differs from the verified 12.2.3 tarball's contents beyond npm's bin links; refusing. Nothing was staged."; exit 1; }
+          badbin="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 ! -type l)" || { echo "::error::could not inspect npm's bin directory; refusing. Nothing was staged."; exit 1; }
+          [ -z "$badbin" ] || { echo "::error::npm's bin directory holds an entry that is not a symlink; refusing. Nothing was staged."; exit 1; }
+          binlinks="$(/usr/bin/find "$npmroot/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec /usr/bin/basename {} \; | /usr/bin/sort | /usr/bin/tr '\n' ' ')" || { echo "::error::could not list npm's bin links; refusing. Nothing was staged."; exit 1; }
+          [ "$binlinks" = "arborist cssesc installed-package-contents node-gyp node-which nopt pacote qrcode-terminal semver " ] || { echo "::error::npm's bin links are not exactly the expected nine; refusing. Nothing was staged."; exit 1; }
+          for link in "$npmroot"/node_modules/.bin/*; do case "$(/usr/bin/readlink -f "$link")" in "$npmroot"/node_modules/*) ;; *) echo "::error::an npm bin link escapes the installed npm tree; refusing. Nothing was staged."; exit 1 ;; esac; done
+          rm -rf "$proof"
+          clean=(/usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc")
+          [ "$("${clean[@]}" "$npm" prefix)" = "$PWD" ] || { echo "::error::the npm project root is not the empty workspace; refusing. Nothing was staged."; exit 1; }
+          [ "${NPM_CONFIG_USERCONFIG:-}" = "$RUNNER_TEMP/.npmrc" ] && [ "$("${clean[@]}" "$npm" config get userconfig)" = "$RUNNER_TEMP/.npmrc" ] || { echo "::error::the npm userconfig is not setup-node's file; refusing. Nothing was staged."; exit 1; }
+          expected="$(printf '%s\n%s\n%s' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' 'registry=https://registry.npmjs.org/' 'always-auth=false')"
+          [ "$(<"$RUNNER_TEMP/.npmrc")" = "$expected" ] || { echo "::error::the npm userconfig is not exactly setup-node's content; refusing. Nothing was staged."; exit 1; }
+          globalconfig="$("${clean[@]}" "$npm" config get globalconfig)"
+          [ "$globalconfig" = "$("${clean[@]}" "$npm" prefix -g)/etc/npmrc" ] && [ ! -e "$globalconfig" ] && [ ! -e "$npmroot/npmrc" ] || { echo "::error::an npm globalconfig or builtin npmrc is in effect; refusing. Nothing was staged."; exit 1; }
+          tarball="dl/opum-ai-tracker-${VERSION}.tgz"
+          got="sha512-$(/usr/bin/openssl dgst -sha512 -binary "$tarball" | /usr/bin/openssl base64 -A)"
+          [[ "$got" == "$SHA512" ]] || { echo "::error::the tarball bytes changed since verification (sha512 mismatch immediately before publish); refusing. Nothing was staged."; exit 1; }
+          /usr/bin/env -i "PATH=$bin:/usr/bin:/bin" "HOME=$HOME" "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc" "NODE_AUTH_TOKEN=$NODE_AUTH_TOKEN" "ACTIONS_ID_TOKEN_REQUEST_URL=$ACTIONS_ID_TOKEN_REQUEST_URL" "ACTIONS_ID_TOKEN_REQUEST_TOKEN=$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "GITHUB_ACTIONS=$GITHUB_ACTIONS" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" "GITHUB_REF=$GITHUB_REF" "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "GITHUB_REPOSITORY_ID=$GITHUB_REPOSITORY_ID" "GITHUB_REPOSITORY_OWNER_ID=$GITHUB_REPOSITORY_OWNER_ID" "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_SERVER_URL=$GITHUB_SERVER_URL" "GITHUB_SHA=$GITHUB_SHA" "GITHUB_WORKFLOW_REF=$GITHUB_WORKFLOW_REF" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" "$npm" stage publish "./dl/opum-ai-tracker-${VERSION}.tgz" --provenance --access public --ignore-scripts --tag "$TAG" --registry=https://registry.npmjs.org/ --@opum-ai:registry=https://registry.npmjs.org/
+
+  # Prints the exact post-approval dispatch. A non-credential job after publish: it holds no
+  # environment, secret or id-token, and it is not part of the credential job's step order.
+  next-step:
+    name: print the post-approval dispatch
+    needs: [gate, publish]
+    if: needs.gate.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Print the verify dispatch
+        shell: bash
+        env:
+          RUN_ID: ${{ github.run_id }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          candidate=""
+          if [ -n "$CANDIDATE_RUN_ID" ]; then candidate=" -f candidate_run_id=$CANDIDATE_RUN_ID"; fi
+          {
+            echo "Staged $VERSION. Approve it on npmjs.com (2FA), then dispatch G3 from main:"
+            echo
+            echo "    gh workflow run release-verify.yml --ref main -f run_id=$RUN_ID -f version=$VERSION$candidate"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
