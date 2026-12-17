@@ -1,3 +1,4 @@
+---
 # yaml-language-server: $schema=../../.lore/schemas/runbook.schema.json
 type: Runbook
 title: First-publication stub for the @opum-ai/tracker npm name
@@ -123,7 +124,7 @@ The output must equal the `sha512` in the table above. Then confirm the
 deprecation text is visible:
 
 ```
-npm view @opum-ai/tracker@0.0.0 deprecated
+npm view @opum-ai/tracker@0.0.0 deprecated --registry=https://registry.npmjs.org/ --@opum-ai:registry=https://registry.npmjs.org/
 ```
 
 Record, on OTRK-13, the `dist-tags` read, the `dist.integrity` match and the

@@ -208,3 +208,61 @@ test("the file-list assertion names the file it did not expect", () => {
     ]),
   ).toThrow(/extra\.txt/);
 });
+
+test("a stub naming another package, a wrong version, or a missing bin is refused", async () => {
+  const cases: Array<[string, Record<string, string>, RegExp]> = [
+    [
+      "wrong name",
+      {
+        "package.json": JSON.stringify({
+          ...JSON.parse(LAUNCHER_MANIFEST),
+          name: "@opum-ai/core",
+        }),
+        "README.md": "# fixture\n",
+        "bin/opum-tracker.cjs": BIN,
+      },
+      /expected "@opum-ai\/tracker"/,
+    ],
+    [
+      "wrong version",
+      {
+        "package.json": JSON.stringify({
+          ...JSON.parse(LAUNCHER_MANIFEST),
+          version: "1.0.0",
+        }),
+        "README.md": "# fixture\n",
+        "bin/opum-tracker.cjs": BIN,
+      },
+      /version is "1\.0\.0"/,
+    ],
+    [
+      "no bin declared",
+      {
+        "package.json": JSON.stringify({
+          name: "@opum-ai/tracker",
+          version: "0.0.0",
+        }),
+        "README.md": "# fixture\n",
+      },
+      /no opum-tracker bin is declared/,
+    ],
+    [
+      "declared bin file missing",
+      {
+        "package.json": LAUNCHER_MANIFEST,
+        "README.md": "# fixture\n",
+      },
+      /declared bin .* does not exist/,
+    ],
+  ];
+  for (const [_label, files, pattern] of cases) {
+    const root = await fixtureRoot("tracker", files);
+    try {
+      await expect(readStub("tracker", { stubRoot: root })).rejects.toThrow(
+        pattern,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});

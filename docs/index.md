@@ -18,3 +18,7 @@ entry point and the only one that carries `okf_version`.
 ## Decisions
 
 - [Adopt the Opum Tracker design from opum-doc](adr/0001-adopt-the-opum-tracker-design-from-opum-doc.md) — the read-only boundary, the data-directory contract, and the legacy `.quest/` import.
+
+## Runbooks
+
+- [First-publication stub for the @opum-ai/tracker npm name](runbooks/first-publication-stubs-for-the-opum-tracker-npm-name.md) — how the operator publishes the 0.0.0 reservation stub at the 18 December sitting.
