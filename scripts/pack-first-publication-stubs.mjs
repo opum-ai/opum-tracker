@@ -85,7 +85,7 @@ export const LAUNCHER_DIRECTORY = "tracker";
 export const RESERVED_VERSION = "0.0.0";
 
 /** The exact notice the stub bin prints and the deprecation repeats. */
-export const LAUNCHER_NOTICE = "not released yet; install @opum-ai/tracker";
+export const LAUNCHER_NOTICE = "not released yet; Opum Tracker ships with Opum 1.0.0";
 
 /** The only registry this release tooling reads or writes. */
 const REGISTRY = "https://registry.npmjs.org/";

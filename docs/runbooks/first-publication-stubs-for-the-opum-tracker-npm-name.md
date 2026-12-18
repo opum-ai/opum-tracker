@@ -45,8 +45,8 @@ Tracker's release set is `@opum-ai/tracker` alone; unlike Core, Tasks and
 Context it has no platform packages. This stub set is therefore one name.
 
 The stub bin prints, and the deprecation repeats, the notice
-`not released yet; install @opum-ai/tracker` (the DEC-325 option A form; the
-notice names the published package the user will install).
+`not released yet; Opum Tracker ships with Opum 1.0.0` (opum-doc ruling,
+ruling-batch-2026-12-18-0200Z).
 
 ## Steps
 
@@ -71,7 +71,7 @@ The tarball must match the recorded hash before anything is published:
 
 | package | sha512 integrity | state |
 | --- | --- | --- |
-| `@opum-ai/tracker` | `sha512-u6QV6Fgisj/MWPZw4n76U80F1Zz78qZxBaHb7Yr0YPPt4am8E8Etb0MGvEINKV4AHAGAnLM5/fC6LRDYVHUhBQ==` | measured 2026-12-17 with node v24.22.2 and npm 12.2.1; two packs agreed, and node v22.23.1 / npm 10.9.8 agreed identically |
+| `@opum-ai/tracker` | `sha512-HJ34LlVAQM49g/xIx5bs5TFWS0ECjIcIIK6CO5joagpemQBE92bFcVQDJ3hyGo88uBjsya5LPsLSgBraHp+OcA==` | measured 2026-12-18 (UTC) with node v24.22.2 and npm 12.2.1; two packs agreed, and node v22.23.1 / npm 10.9.8 agreed identically |
 
 A hash that differs from this table means the tarball is not the artefact this
 runbook describes: **stop and report, do not publish.**
@@ -100,7 +100,7 @@ not receive the bytes this runbook describes: stop and report.
 The deprecation text is the notice the bin prints:
 
 ```
-npm deprecate @opum-ai/tracker@0.0.0 'not released yet; install @opum-ai/tracker' --registry=https://registry.npmjs.org/ --@opum-ai:registry=https://registry.npmjs.org/
+npm deprecate @opum-ai/tracker@0.0.0 'not released yet; Opum Tracker ships with Opum 1.0.0' --registry=https://registry.npmjs.org/ --@opum-ai:registry=https://registry.npmjs.org/
 ```
 
 ### 5. Verify anonymously that the published bytes are the reviewed bytes
