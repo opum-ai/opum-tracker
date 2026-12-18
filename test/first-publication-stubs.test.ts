@@ -2,7 +2,7 @@
 // and adapted for @opum-ai/tracker.
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -78,6 +78,38 @@ test("the committed stub bins print the reservation notice and exit 1", () => {
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe(LAUNCHER_NOTICE);
   }
+});
+
+test("the ruled notice is carried verbatim by the manifest, bin, packer and runbook", async () => {
+  const NOTICE = "not released yet; Opum Tracker ships with Opum 1.0.0";
+  const repo = join(import.meta.dir, "..");
+  expect(LAUNCHER_NOTICE).toBe(NOTICE);
+  const manifest = JSON.parse(
+    await readFile(
+      join(repo, "release/first-publication/stubs/tracker/package.json"),
+      "utf8",
+    ),
+  );
+  expect(manifest.description).toBe(
+    "Reserved name. Not released yet; Opum Tracker ships with Opum 1.0.0.",
+  );
+  const readme = await readFile(
+    join(repo, "release/first-publication/stubs/tracker/README.md"),
+    "utf8",
+  );
+  expect(readme).toContain(
+    "Not released yet; Opum Tracker ships with Opum 1.0.0.",
+  );
+  expect(readme).not.toContain("npm install -g @opum-ai/tracker");
+  const runbook = await readFile(
+    join(
+      repo,
+      "docs/runbooks/first-publication-stubs-for-the-opum-tracker-npm-name.md",
+    ),
+    "utf8",
+  );
+  expect(runbook).toContain(`'${NOTICE}'`);
+  expect(runbook).not.toContain("not released yet; install @opum-ai/tracker");
 });
 
 test("a stub declaring a lifecycle script is refused, while the committed stub is accepted in the same run", async () => {
