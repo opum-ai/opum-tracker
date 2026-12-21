@@ -3,4 +3,4 @@
  * Kept in one place; `test/cli.test.ts` asserts it matches package.json so the
  * two cannot drift silently.
  */
-export const VERSION = "0.1.0";
+export const VERSION = "1.0.0";
