@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   findGit,
@@ -303,6 +303,33 @@ test("git is started by its full path: only absolute folders of PATH count", asy
   }
   await chmod(join(bin, "git"), 0o644);
   expect(findGit({ PATH: bin }, "linux")).toBeNull();
+});
+
+test("the release is read with the git of PATH, never with one in the current folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
+  roots.push(root);
+  git(root, ["init", "-q"]);
+  await writeFile(join(root, "git"), "#!/bin/sh\ntouch started\n");
+  await chmod(join(root, "git"), 0o755);
+  const folder = dirname(findGit() ?? "");
+  const before = { cwd: process.cwd(), path: process.env.PATH };
+  const warnings: string[] = [];
+  const warn = (line: string) => warnings.push(line);
+  process.chdir(root);
+  try {
+    process.env.PATH = `.::${folder}`;
+    expect((await readCurrentRelease(root, { warn })).tag).toBeNull();
+    expect(warnings).toEqual([]);
+    expect(await Bun.file(join(root, "started")).exists()).toBe(false);
+    process.env.PATH = ".";
+    expect((await readCurrentRelease(root, { warn })).tag).toBeNull();
+    expect(warnings).toEqual([
+      'Warning: could not run git for repository discovery: Executable not found in $PATH: "git"; showing no release recorded.',
+    ]);
+  } finally {
+    process.chdir(before.cwd);
+    process.env.PATH = before.path;
+  }
 });
 
 test("on Windows the lookup reads any spelling of PATH, follows PATHEXT and takes no command file", async () => {
