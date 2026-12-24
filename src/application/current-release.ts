@@ -1,6 +1,6 @@
-import { realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /**
  * OTRK-5, ruling 3 (opum-doc on the operator's behalf, 2026-12-11):
@@ -84,6 +84,9 @@ const REDIRECTING_GIT_PREFIXES = [
   "GIT_CONFIG_VALUE_",
 ] as const;
 
+/** Windows: do not look for programs in the current folder. */
+const NO_CURRENT_FOLDER = "NoDefaultCurrentDirectoryInExePath";
+
 function isRedirecting(name: string): boolean {
   return (
     REDIRECTING_GIT_VARIABLES.has(name) ||
@@ -101,14 +104,72 @@ export function gitEnvironment(
 ): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (value !== undefined && !isRedirecting(name)) {
+    if (
+      value !== undefined &&
+      !isRedirecting(name) &&
+      name.toLowerCase() !== NO_CURRENT_FOLDER.toLowerCase()
+    ) {
       environment[name] = value;
     }
   }
+  environment[NO_CURRENT_FOLDER] = "1";
   // N3: never lazily fetch a missing object, never prompt on a terminal.
   environment.GIT_NO_LAZY_FETCH = "1";
   environment.GIT_TERMINAL_PROMPT = "0";
   return environment;
+}
+
+/** A variable under any spelling; the exact spelling wins. */
+function variable(source: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (source[name] !== undefined) return source[name];
+  const key = Object.keys(source).find(
+    (other) => other.toUpperCase() === name && source[other] !== undefined,
+  );
+  return key === undefined ? undefined : source[key];
+}
+
+function isProgram(file: string, windows: boolean): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (!windows) accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The full path of git, or null. Programs are started by their full path: only
+ * absolute folders of PATH count. On Windows PATHEXT gives the order, and only
+ * a real program (.exe or .com) counts, never a command file.
+ */
+export function findGit(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const windows = platform === "win32";
+  const endings = windows
+    ? (variable(source, "PATHEXT") ?? ".COM;.EXE")
+        .split(";")
+        .filter((ending) => /^\.(?:com|exe)$/i.test(ending))
+    : [""];
+  for (const entry of (variable(source, "PATH") ?? "").split(
+    windows ? ";" : ":",
+  )) {
+    const folder = windows ? entry.replace(/^"(.*)"$/, "$1") : entry;
+    // On Windows a path that starts with one slash depends on the current drive.
+    if (!isAbsolute(folder)) continue;
+    if (
+      process.platform === "win32" &&
+      !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder)
+    )
+      continue;
+    for (const ending of endings) {
+      const file = join(folder, `git${ending}`);
+      if (isProgram(file, windows)) return file;
+    }
+  }
+  return null;
 }
 
 /** Collapse to one line and cap it, so a warning never spills or floods. */
@@ -120,8 +181,10 @@ function oneLine(value: string): string {
 }
 
 function runGit(root: string, args: readonly string[]): GitOrError {
+  const git = findGit();
+  if (git === null) return { error: 'Executable not found in $PATH: "git"' };
   try {
-    const result = Bun.spawnSync(["git", "-C", root, ...args], {
+    const result = Bun.spawnSync([git, "-C", root, ...args], {
       stdout: "pipe",
       stderr: "pipe",
       env: gitEnvironment(),

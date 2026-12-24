@@ -1,9 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  findGit,
   gitEnvironment,
   readCurrentRelease,
 } from "../src/application/current-release.ts";
@@ -280,4 +281,74 @@ test("a subdirectory of a repository does not read its parent's tags (N2)", asyn
   expect(release.tag).toBeNull();
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain("not the root of its git repository");
+});
+
+test("git is started by its full path: only absolute folders of PATH count", async () => {
+  const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
+  roots.push(root);
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  for (const dir of [root, bin]) {
+    await writeFile(join(dir, "git"), "#!/bin/sh\n");
+    await chmod(join(dir, "git"), 0o755);
+  }
+  const before = process.cwd();
+  process.chdir(root);
+  try {
+    expect(findGit({ PATH: "" }, "linux")).toBeNull();
+    expect(findGit({ PATH: ":.:bin" }, "linux")).toBeNull();
+    expect(findGit({ PATH: `.::bin:${bin}` }, "linux")).toBe(join(bin, "git"));
+  } finally {
+    process.chdir(before);
+  }
+  await chmod(join(bin, "git"), 0o644);
+  expect(findGit({ PATH: bin }, "linux")).toBeNull();
+});
+
+test("on Windows the lookup reads any spelling of PATH, follows PATHEXT and takes no command file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
+  roots.push(root);
+  const first = join(root, "first");
+  const second = join(root, "second");
+  await mkdir(first);
+  await mkdir(second);
+  await writeFile(join(first, "git.cmd"), "");
+  await writeFile(join(second, "git.EXE"), "");
+  await writeFile(join(second, "git.COM"), "");
+  const Path = `.;;first;"${first}";"${second}"`;
+  expect(findGit({ Path, PATHEXT: ".CMD;.EXE;.COM" }, "win32")).toBe(
+    join(second, "git.EXE"),
+  );
+  expect(findGit({ path: Path }, "win32")).toBe(join(second, "git.COM"));
+  expect(findGit({ Path: first }, "win32")).toBeNull();
+});
+
+test("git's environment switches off the lookup in the current folder, under one spelling", () => {
+  const environment = gitEnvironment({
+    nodefaultcurrentdirectoryinexepath: "0",
+    HOME: "/home/x",
+  });
+  expect(environment).toEqual({
+    HOME: "/home/x",
+    NoDefaultCurrentDirectoryInExePath: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  });
+});
+
+test("current-release.ts is the only file in src that starts a program", async () => {
+  const starts =
+    /\bBun\s*\.\s*(?:spawnSync|spawn|which|\$)|child_process|from "bun"|=\s*Bun\s*[;,)]/g;
+  const src = join(import.meta.dir, "..", "src");
+  const found: string[] = [];
+  let read = 0;
+  for await (const file of new Bun.Glob("**/*.ts").scan(src)) {
+    read += 1;
+    for (const match of (await Bun.file(join(src, file)).text()).matchAll(
+      starts,
+    ))
+      found.push(`${file.replaceAll("\\", "/")}: ${match[0]}`);
+  }
+  expect(read).toBeGreaterThan(5);
+  expect(found).toEqual(["application/current-release.ts: Bun.spawnSync"]);
 });
