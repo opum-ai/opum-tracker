@@ -19,14 +19,17 @@ const execFile = promisify(execFileCallback);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /**
- * Exactly the files the published package may contain: the Bun-run TypeScript
- * bin and every `src/` module, with LICENSE and README.md. Tracker has no build
- * step (OTRK-1), so the TypeScript sources are the shipped bytes; every new
- * source module under `src/` appears here too.
+ * Exactly the files the published package may contain: the Node start file,
+ * its empty Bun config, the Bun-run TypeScript bin, and every `src/` module,
+ * with LICENSE and README.md. Tracker has no build step (OTRK-1), so the
+ * TypeScript sources are the shipped bytes; every new source module under
+ * `src/` appears here too.
  */
 export const EXPECTED_FILES = Object.freeze([
   "LICENSE",
   "README.md",
+  "bin/empty-bunfig.toml",
+  "bin/opum-tracker.cjs",
   "bin/opum-tracker.ts",
   "package.json",
   "src/adapters/data-directory.ts",
@@ -95,7 +98,7 @@ export function assertManifest(manifest, { release } = {}) {
   }
   const checks = [
     ["name", manifest.name, "@opum-ai/tracker"],
-    ["bin", manifest.bin, { "opum-tracker": "./bin/opum-tracker.ts" }],
+    ["bin", manifest.bin, { "opum-tracker": "./bin/opum-tracker.cjs" }],
     ["engines.bun", manifest.engines?.bun, ">=1.3.14"],
     ["publishConfig.access", manifest.publishConfig?.access, "public"],
     ["license", manifest.license, "MIT"],

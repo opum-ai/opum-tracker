@@ -94,3 +94,27 @@ jobs:
           QUEST_AGENT_PLUGINS: "off"
         run: quest agents --check --require-installed --target claude
         shell: bash
+
+  start-file:
+    name: start-file
+    # GITHUB-HOSTED ONLY (public repository). Proves the packed start file on
+    # macOS, Linux and Windows: without Bun, with a too-old Bun and with Bun
+    # 1.3.14; on Windows from cmd and PowerShell.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: prove the packed start file
+        shell: bash
+        run: node scripts/prove-start-file.mjs

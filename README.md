@@ -1,27 +1,60 @@
 # Opum Tracker
 
-The free, local task tracker page for one repository (DEC-308).
+Opum Tracker is a free, local page that shows the tasks, decisions and plan of
+the one repository it runs in, with tabs for Overview, Issues, Current release,
+Decisions and Planner. It reads, and never writes, Opum Tasks records
+(`.opum/tasks/`, or `.quest/` in an older workspace). To change a task, use
+`opum-tasks`.
 
-Opum Tracker shows the repository it runs in as one page, with the core tabs of
-the ODOC-642 prototype scoped to that repository. It reads, and never writes,
-the repository's Opum Tasks records: `.opum/tasks/`, or `.quest/` while the
-alias window lasts. A task change runs `opum tasks`, so Opum Tasks stays the
-only writer; without it the page is read-only.
+## Requirements
 
-Part of the Opum rebrand (opum-ai/opum-doc DEC-305). The design of record is
-section 14 of opum-doc's rebrand ADR; this repository implements it and is the
-sole mutation owner of the implementation. The code lands by pull request into
-`dev`.
+Opum Tracker needs Node 22 or newer and Bun 1.3.14 or newer. Install Bun from
+https://bun.sh:
 
-## Status
+macOS and Linux:
 
-Bootstrap only. The seed commit carried the README; the read model and the
-first read-only slice (Overview and Issues) follow. Tracker prefix `OTRK`,
-imported in the legacy `.quest/` layout (DEC-317 Q9).
+```sh
+curl -fsSL https://bun.sh/install | bash
+```
+
+Windows PowerShell:
+
+```powershell
+powershell -c "irm bun.sh/install.ps1 | iex"
+```
+
+## Install and start
+
+Install with npm:
+
+```sh
+npm install -g @opum-ai/tracker
+```
+
+Or, with Opum Core:
+
+```sh
+opum add tracker
+```
+
+In a repository that uses Opum Tasks, run `opum-tracker` (or `opum tracker`
+with Opum Core) and open the address it prints. The server listens only on
+127.0.0.1.
+
+Options:
+
+- `--json` prints the models as JSON.
+- `--root <path>` reads another repository.
+- `--port <n>` binds a port (0 = an OS-chosen free port).
+- `--help` shows the help text.
+- `--version` prints the version.
+
+The server answers only `GET /`, for the host `127.0.0.1:<port>` or
+`localhost:<port>` (on port 80 the bare host is also accepted). There is no write path.
 
 ## Development
 
-Bun, pinned by `.bun-version`.
+Bun is pinned by `.bun-version`.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
@@ -30,5 +63,6 @@ bun run lint
 bun test
 ```
 
-Nothing here publishes, tags or stages a package. Registry publication is tier 3
-and the operator's alone.
+## License
+
+MIT
