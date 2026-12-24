@@ -2,7 +2,7 @@
   "name": "@opum-ai/tracker",
   "version": "1.0.0",
   "private": true,
-  "description": "Opum Tracker: the free, local, single-repository tracker page (DEC-308).",
+  "description": "Opum Tracker: a free, local page that shows the tasks of one repository.",
   "license": "MIT",
   "author": "Opum AI",
   "type": "module",
@@ -14,7 +14,7 @@
     "access": "public"
   },
   "bin": {
-    "opum-tracker": "./bin/opum-tracker.ts"
+    "opum-tracker": "./bin/opum-tracker.cjs"
   },
   "files": [
     "bin/",

@@ -3,6 +3,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 
 export const ALLOWED_DEPENDENCIES: readonly string[];
 export const ALLOWED_HASHBANG: string;
+export const ALLOWED_NODE_HASHBANG: string;
 export function assertBunRuntime(): void;
 export function resolveTypescriptPath(projectRoot?: string): string;
 export function assertTypescriptUnder(
@@ -10,7 +11,11 @@ export function assertTypescriptUnder(
   resolvedPath: string,
 ): string;
 export function filesUnder(dir: string): string[];
-export function importSpecifiersOf(source: string, label?: string): string[];
+export function importSpecifiersOf(
+  source: string,
+  label?: string,
+  options?: { allowLiteralRequire?: boolean },
+): string[];
 export function isAllowedSpecifier(
   specifier: string,
   fromFile: string,
@@ -25,6 +30,7 @@ export function linkPackedDependencies(
   sourceNodeModules: string,
   manifest: { dependencies?: Record<string, string> },
 ): number;
+export function resolveNodeExecutable(env?: NodeJS.ProcessEnv): string | null;
 export function runPackedBin(
   packageDir: string,
   args: readonly string[],

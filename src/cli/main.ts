@@ -33,9 +33,8 @@ export interface CliDeps {
 
 export const usage = `opum tracker ${VERSION}
 
-The free, local, single-repository tracker page for the repository it runs in
-(DEC-308; rebrand ADR section 14). It reads, and never writes, task records: a
-task change runs \`opum tasks\`.
+The free, local, single-repository tracker page for the repository it runs in.
+It reads, and never writes, task records: a task change runs \`opum tasks\`.
 
 Usage:
   opum-tracker                 serve the page for the current repository

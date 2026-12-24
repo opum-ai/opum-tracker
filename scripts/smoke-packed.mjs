@@ -2,19 +2,22 @@
 // 0db8fb93129541519e01c790219f47c0aac1014d; adapted for @opum-ai/tracker.
 //
 // OCORE-16: the smoke of the PACKED bytes. `npm pack` builds the real tarball,
-// it is extracted into an empty directory, and the extracted bin runs under the
-// runtime the package declares (Bun; tracker has no build step and ships its
-// TypeScript sources). It proves:
+// it is extracted into an empty directory, and the extracted start file runs
+// under a real Node with Bun on PATH; Bun then runs the TypeScript bin (tracker
+// has no build step and ships its TypeScript sources). It proves:
 //   - the extracted tree is exactly the published set (assertFileList, the same
 //     list check-package.mjs asserts from `npm pack --dry-run`);
 //   - the strict candidate-tarball reader sees the same files and sizes that
 //     `tar` extracted;
+//   - the .cjs start file carries `#!/usr/bin/env node` and loads only node:
+//     builtins through literal require calls (allowed for that file only); the
+//     .ts bin carries `#!/usr/bin/env bun`;
 //   - every bare import in the shipped sources is a declared runtime dependency
 //     (or a node: builtin), and only the allowed dependencies are declared;
 //   - the declared dependencies are installed from the repository's own locked
 //     install (linked beside the extracted package, never inside it), so an
 //     undeclared import fails at run time;
-//   - the packed bin exits 0 and prints the manifest version.
+//   - the packed start file exits 0 and prints the manifest version.
 //
 // Deliberately adapted from core: core's package exists to run under Node with
 // no dependencies. Tracker declares zod and runs on Bun. The import scan is
@@ -40,7 +43,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -74,8 +77,11 @@ const DENIED_IDENTIFIERS = Object.freeze([
   "_load",
 ]);
 
-/** The one hashbang the packed bin may carry. */
+/** The hashbang the packed TypeScript bin may carry. */
 export const ALLOWED_HASHBANG = "#!/usr/bin/env bun";
+
+/** The hashbang the packed Node start file must carry. */
+export const ALLOWED_NODE_HASHBANG = "#!/usr/bin/env node";
 
 /** The gate measures Bun; under Node it would measure the wrong runtime. */
 export function assertBunRuntime() {
@@ -138,7 +144,8 @@ export function filesUnder(dir) {
  * getBuiltinModule/dlopen/_load outside a literal require callee are refused.
  * Comments and string contents are never identifiers, so prose cannot trip it.
  */
-export function importSpecifiersOf(source, label = "<source>") {
+export function importSpecifiersOf(source, label = "<source>", options = {}) {
+  const allowLiteralRequire = options.allowLiteralRequire === true;
   const file = ts.createSourceFile(
     label,
     source,
@@ -183,6 +190,8 @@ export function importSpecifiersOf(source, label = "<source>") {
             node,
             `a non-literal ${dynamicImport ? "import" : "require"}( call, which the scan cannot classify`,
           );
+        if (literalRequire && !allowLiteralRequire)
+          refuse(node, "a require call, which the scan allows only in bin/opum-tracker.cjs");
         found.push(argument.text);
         allowedCallees.add(callee);
       }
@@ -239,26 +248,41 @@ export function declaredDependencies(manifest) {
 
 /**
  * Pure scan of an extracted package directory: only the allowed dependencies
- * are declared, the bin hashbang is Bun, and every import in the shipped
- * sources is relative, a node: builtin, or a declared dependency. Returns the
- * number of source files scanned so a caller can refuse a zero-input pass.
+ * are declared, the Node start file carries `#!/usr/bin/env node` and loads
+ * only node: builtins through literal require calls, the TypeScript bin carries
+ * `#!/usr/bin/env bun`, and every import in the shipped sources is relative, a
+ * node: builtin, or a declared dependency. Returns the number of source files
+ * scanned so a caller can refuse a zero-input pass.
  */
 export function scanPackedTree(packageDir) {
   const dir = resolve(packageDir);
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const dependencies = declaredDependencies(manifest);
-  const bin = readFileSync(join(dir, "bin", "opum-tracker.ts"), "utf8").split("\n")[0].replace(/\r$/, "");
-  if (bin !== ALLOWED_HASHBANG)
-    throw new Error(`the packed bin's hashbang is ${JSON.stringify(bin)}, expected ${JSON.stringify(ALLOWED_HASHBANG)}`);
+  const tsBin = readFileSync(join(dir, "bin", "opum-tracker.ts"), "utf8").split("\n")[0].replace(/\r$/, "");
+  if (tsBin !== ALLOWED_HASHBANG)
+    throw new Error(`bin/opum-tracker.ts's hashbang is ${JSON.stringify(tsBin)}, expected ${JSON.stringify(ALLOWED_HASHBANG)}`);
+  const nodeBin = readFileSync(join(dir, "bin", "opum-tracker.cjs"), "utf8").split("\n")[0].replace(/\r$/, "");
+  if (nodeBin !== ALLOWED_NODE_HASHBANG)
+    throw new Error(`bin/opum-tracker.cjs's hashbang is ${JSON.stringify(nodeBin)}, expected ${JSON.stringify(ALLOWED_NODE_HASHBANG)}`);
   const sources = filesUnder(dir).filter((file) => /\.(c|m)?[jt]sx?$/.test(file));
-  if (sources.length === 0) throw new Error("the packed tree has no TypeScript sources");
+  if (sources.length === 0) throw new Error("the packed tree has no source files");
   for (const file of sources) {
     const label = relative(dir, file).split(sep).join("/");
-    for (const specifier of importSpecifiersOf(readFileSync(file, "utf8"), label))
-      if (!isAllowedSpecifier(specifier, file, dir, dependencies))
+    const nodeStartFile = label === "bin/opum-tracker.cjs";
+    for (const specifier of importSpecifiersOf(readFileSync(file, "utf8"), label, {
+      allowLiteralRequire: nodeStartFile,
+    })) {
+      if (nodeStartFile) {
+        if (!specifier.startsWith("node:"))
+          throw new Error(
+            `${label}: loads ${JSON.stringify(specifier)}, but the Node start file may load only node: builtins`,
+          );
+      } else if (!isAllowedSpecifier(specifier, file, dir, dependencies)) {
         throw new Error(
           `${label}: loads ${JSON.stringify(specifier)}, which is not a relative file inside the package, a node: builtin, or a declared dependency`,
         );
+      }
+    }
   }
   return sources.length;
 }
@@ -307,29 +331,77 @@ export function linkPackedDependencies(packageDir, sourceNodeModules, manifest) 
   return Object.keys(dependencies).length;
 }
 
-/**
- * Run the packed bin under Bun with the extracted package as its cwd and an
- * EMPTY PATH (as core's Node smoke did): the bin must need no external helper
- * found on the runner. Bun itself is process.execPath, an absolute path.
- */
-export function runPackedBin(packageDir, args) {
-  return spawnSync(process.execPath, [join(packageDir, "bin", "opum-tracker.ts"), ...args], {
-    cwd: packageDir,
-    env: { PATH: "", HOME: process.env.HOME ?? "" },
-    encoding: "utf8",
-  });
+/** Resolve a real Node executable from PATH (never Bun's process.execPath). */
+export function resolveNodeExecutable(env = process.env) {
+  let pathValue = "";
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "path" && typeof env[key] === "string") {
+      pathValue = env[key];
+      break;
+    }
+  }
+  const names = process.platform === "win32" ? ["node.exe"] : ["node"];
+  for (const entry of pathValue.split(delimiter)) {
+    if (!entry || !isAbsolute(entry)) continue;
+    for (const name of names) {
+      const candidate = join(entry, name);
+      if (!existsSync(candidate)) continue;
+      try {
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Keep looking.
+      }
+    }
+  }
+  return null;
 }
 
-/** The packed bin must exit 0 and print the manifest version. */
+/**
+ * Run the packed start file under a real Node with the extracted package as
+ * its cwd and Bun's directory on PATH, so the start file finds Bun and starts
+ * the TypeScript bin.
+ */
+export function runPackedBin(packageDir, args) {
+  const node = resolveNodeExecutable(process.env);
+  if (node === null)
+    throw new Error(
+      "the packed smoke needs a real Node executable on PATH to run the packed start file",
+    );
+  const bunDir = dirname(process.execPath);
+  const env = { ...process.env };
+  let sourcePath = "";
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "path") {
+      if (typeof env[key] === "string") sourcePath = env[key];
+      delete env[key];
+    }
+  }
+  env.PATH = [bunDir, sourcePath].filter((entry) => entry !== "").join(delimiter);
+  return spawnSync(
+    node,
+    [join(packageDir, "bin", "opum-tracker.cjs"), ...args],
+    {
+      cwd: packageDir,
+      env,
+      encoding: "utf8",
+    },
+  );
+}
+
+/** The packed start file must exit 0 and print the manifest version. */
 export function verifyPackedBin(packageDir, version) {
   const result = runPackedBin(packageDir, ["--version"]);
+  if (result.error)
+    throw new Error(
+      `the packed start file could not run: ${result.error.message}`,
+    );
   if (result.status !== 0)
     throw new Error(
-      `the packed bin exited ${result.status}: ${result.stderr || result.error}`,
+      `the packed start file exited ${result.status}: ${result.stderr || result.error}`,
     );
   if (result.stdout.trim() !== version)
     throw new Error(
-      `the packed bin printed ${JSON.stringify(result.stdout.trim())}, expected ${JSON.stringify(version)}`,
+      `the packed start file printed ${JSON.stringify(result.stdout.trim())}, expected ${JSON.stringify(version)}`,
     );
 }
 
@@ -389,7 +461,7 @@ async function main() {
     const linked = linkPackedDependencies(packageDir, join(root, "node_modules"), manifest);
     verifyPackedBin(packageDir, manifest.version);
     process.stdout.write(
-      `packed smoke OK: ${entry.filename}, ${sourceFiles} TS files, ${readerEntries} reader entries, ${linked} dependencies linked, bun ${process.versions.bun}, npm ${npmVersion}, bin printed ${manifest.version}\n`,
+      `packed smoke OK: ${entry.filename}, ${sourceFiles} source files, ${readerEntries} reader entries, ${linked} dependencies linked, bun ${process.versions.bun}, npm ${npmVersion}, node start file printed ${manifest.version}\n`,
     );
     return 0;
   } finally {
