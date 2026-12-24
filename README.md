@@ -3,13 +3,13 @@
 Opum Tracker is a free, local page that shows the tasks, decisions and plan of
 the one repository it runs in, with tabs for Overview, Issues, Current release,
 Decisions and Planner. It reads, and never writes, Opum Tasks records
-(`.opum/tasks/`, or `.quest/` in an older workspace): a task change runs
-`opum tasks`, so Opum Tasks stays the only writer and the page stays read-only.
+(`.opum/tasks/`, or `.quest/` in an older workspace). To change a task, use
+`opum-tasks`.
 
 ## Requirements
 
-Opum Tracker starts under Node and runs on Bun 1.3.14 or newer. Install Bun
-from https://bun.sh:
+Opum Tracker needs Node 22 or newer and Bun 1.3.14 or newer. Install Bun from
+https://bun.sh:
 
 macOS and Linux:
 
@@ -49,8 +49,8 @@ Options:
 - `--help` shows the help text.
 - `--version` prints the version.
 
-The server answers only GET / for Host 127.0.0.1:<port> or localhost:<port>
-(on port 80 the bare host is also accepted). There is no write path.
+The server answers only `GET /`, for the host `127.0.0.1:<port>` or
+`localhost:<port>` (on port 80 the bare host is also accepted). There is no write path.
 
 ## Development
 

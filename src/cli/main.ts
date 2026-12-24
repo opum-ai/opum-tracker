@@ -34,11 +34,11 @@ export interface CliDeps {
 export const usage = `opum tracker ${VERSION}
 
 The free, local, single-repository tracker page for the repository it runs in.
-It reads, and never writes, task records: a task change runs \`opum tasks\`.
+It reads, and never writes, task records. To change a task, use \`opum-tasks\`.
 
 Usage:
   opum-tracker                 serve the page for the current repository
-  opum-tracker --json          print the Overview and Issues models as JSON
+  opum-tracker --json          print everything the page shows as JSON
   opum-tracker --root <path>   read another repository
   opum-tracker --port <n>      bind a port (0 = an OS-chosen free port)
   opum-tracker --help          show this help

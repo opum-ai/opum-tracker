@@ -233,15 +233,17 @@ function powershellPath() {
   return existsSync(candidate) ? candidate : "powershell.exe";
 }
 
-function invokeInstalled(prefixBin, env, cwd) {
+function invokeInstalled(prefixBin, env, cwd, args = ["--version"]) {
+  const line = ["opum-tracker", ...args.map((arg) => (/^[\w-]+$/.test(arg) ? arg : `"${arg}"`))].join(" ");
   if (process.platform === "win32") {
     const shell = process.env.ComSpec || "cmd.exe";
     return [
       {
         label: "cmd",
-        result: run(shell, ["/d", "/s", "/c", "opum-tracker --version"], {
+        result: run(shell, ["/d", "/s", "/c", `"${line}"`], {
           env,
           cwd,
+          windowsVerbatimArguments: true,
         }),
       },
       {
@@ -255,7 +257,7 @@ function invokeInstalled(prefixBin, env, cwd) {
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            "& opum-tracker --version; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }",
+            `& ${line}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
           ],
           { env, cwd },
         ),
@@ -265,7 +267,7 @@ function invokeInstalled(prefixBin, env, cwd) {
   return [
     {
       label: "direct",
-      result: run(join(prefixBin, "opum-tracker"), ["--version"], {
+      result: run(join(prefixBin, "opum-tracker"), args, {
         env,
         cwd,
       }),
@@ -374,6 +376,13 @@ export function main() {
         status: 0,
         stdout: manifest.version,
         stderr: "",
+      });
+    // An argument with spaces arrives whole, and the program's own failure is kept.
+    for (const attempt of invokeInstalled(prefixBin, withBun, cwd, ["--root", "no such folder"]))
+      expectState("Bun 1.3.14, a wrong folder", attempt.label, attempt.result, {
+        status: 1,
+        stdout: "",
+        stderr: "opum-tracker: no such folder is not a directory",
       });
 
     const shells =

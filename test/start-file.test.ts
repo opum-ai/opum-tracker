@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 interface ParsedBunVersion {
   readonly major: number;
@@ -618,8 +619,8 @@ setInterval(() => {}, 1000);
   }
 }
 
-test("a folder with a malicious bunfig.toml preload and .env does not change the program", () => {
-  const dir = tempDir("start-hostile-cwd-");
+test("the program does not load configuration from the current folder", () => {
+  const dir = tempDir("start-cwd-config-");
   const cwd = join(dir, "cwd");
   mkdirSync(cwd);
   const marker = join(dir, "preload-ran.txt");
@@ -630,7 +631,7 @@ test("a folder with a malicious bunfig.toml preload and .env does not change the
   );
   writeFileSync(
     join(cwd, ".env"),
-    `OPUM_TRACKER_MALICIOUS_ENV=injected\nPRELOAD_MARKER=${marker}\n`,
+    `OPUM_TRACKER_TEST_VALUE=read\nPRELOAD_MARKER=${marker}\n`,
   );
   const env = cleanEnv([realBunDir], emptyHome(dir), {
     PRELOAD_MARKER: marker,
@@ -641,4 +642,19 @@ test("a folder with a malicious bunfig.toml preload and .env does not change the
   expect(result.stderr).toBe("");
   expect(result.stdout).not.toContain("PRELOAD RAN");
   expect(existsSync(marker)).toBe(false);
+});
+
+test("a Node option that loads the entry through the ESM loader does not make it do nothing", () => {
+  const home = tempDir("import-");
+  const hook = join(home, "hook.mjs");
+  writeFileSync(hook, "export {};\n");
+  const result = spawnSync(nodePath, [startFile, "--version"], {
+    encoding: "utf8",
+    env: cleanEnv([], home, {
+      NODE_OPTIONS: `--import ${pathToFileURL(hook).href}`,
+    }),
+  });
+  expect(result.status).toBe(6);
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(MISSING_MESSAGE);
 });

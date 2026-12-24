@@ -254,6 +254,8 @@ function runWithBun(bunPath) {
         return;
       }
       try {
+        // Kept if the signal does not end this process.
+        process.exitCode = 1;
         process.kill(process.pid, signal);
       } catch {
         process.exit(1);
@@ -290,4 +292,6 @@ module.exports = {
   tooOldMessage,
 };
 
-if (module.parent === null) main();
+// `module.parent` is undefined, not null, when Node loads the entry through its
+// ESM loader (NODE_OPTIONS=--import). Doing nothing there would look like success.
+if (process.mainModule === module) main();
