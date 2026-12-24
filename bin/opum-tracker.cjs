@@ -131,24 +131,23 @@ function findBunCandidates(
     }
   }
 
-  if (candidates.length === 0) {
-    const bunInstall = envValue(env, "BUN_INSTALL", platform);
-    if (typeof bunInstall === "string" && pathApi.isAbsolute(bunInstall)) {
-      const candidate = isWindows
-        ? pathApi.join(bunInstall, "bin", "bun.exe")
-        : pathApi.join(bunInstall, "bin", "bun");
-      if (check(candidate)) add(candidate);
-    }
-    const home = isWindows
-      ? envValue(env, "USERPROFILE", platform) ||
-        envValue(env, "HOME", platform)
-      : envValue(env, "HOME", platform);
-    if (typeof home === "string" && pathApi.isAbsolute(home)) {
-      const candidate = isWindows
-        ? pathApi.join(home, ".bun", "bin", "bun.exe")
-        : pathApi.join(home, ".bun", "bin", "bun");
-      if (check(candidate)) add(candidate);
-    }
+  // Bun's own install places come last: a Bun on PATH may be too old.
+  const bunInstall = envValue(env, "BUN_INSTALL", platform);
+  if (typeof bunInstall === "string" && pathApi.isAbsolute(bunInstall)) {
+    const candidate = isWindows
+      ? pathApi.join(bunInstall, "bin", "bun.exe")
+      : pathApi.join(bunInstall, "bin", "bun");
+    if (check(candidate)) add(candidate);
+  }
+  const home = isWindows
+    ? envValue(env, "USERPROFILE", platform) ||
+      envValue(env, "HOME", platform)
+    : envValue(env, "HOME", platform);
+  if (typeof home === "string" && pathApi.isAbsolute(home)) {
+    const candidate = isWindows
+      ? pathApi.join(home, ".bun", "bin", "bun.exe")
+      : pathApi.join(home, ".bun", "bin", "bun");
+    if (check(candidate)) add(candidate);
   }
 
   return candidates;
@@ -192,11 +191,9 @@ function runWithBun(bunPath) {
   try {
     child = spawn(bunPath, args, {
       stdio: "inherit",
+      // Never detached: the child stays in the terminal's own process group, so
+      // Ctrl+C, Ctrl+Z and closing the window reach it as they reach any program.
       windowsHide: false,
-      // A new process group on POSIX keeps a terminal's Ctrl+C from reaching
-      // the child twice (once directly, once forwarded here). The inherited
-      // stdio still connects the child to the real terminal.
-      detached: process.platform !== "win32",
     });
   } catch {
     writeRefusal(MISSING_MESSAGE);

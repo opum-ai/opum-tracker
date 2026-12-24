@@ -203,7 +203,7 @@ test("findBunCandidates skips empty and relative PATH entries on POSIX", () => {
   expect(found).toEqual(["/opt/bun/bun"]);
 });
 
-test("findBunCandidates falls back to BUN_INSTALL and home only when PATH has no Bun", () => {
+test("findBunCandidates looks in BUN_INSTALL and home after PATH, so a too old Bun on PATH does not hide a good one", () => {
   const files = new Set([
     "/custom/bin/bun",
     "/home/u/.bun/bin/bun",
@@ -225,7 +225,7 @@ test("findBunCandidates falls back to BUN_INSTALL and home only when PATH has no
       { PATH: "/path/bin", BUN_INSTALL: "/custom", HOME: "/home/u" },
       (candidate) => files.has(candidate),
     ),
-  ).toEqual(["/path/bin/bun"]);
+  ).toEqual(["/path/bin/bun", "/custom/bin/bun", "/home/u/.bun/bin/bun"]);
   expect(
     startFileModule.findBunCandidates(
       "linux",
