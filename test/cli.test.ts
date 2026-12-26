@@ -1,12 +1,20 @@
 import { expect, test } from "vitest";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
-import type { LoadedRecord } from "../src/application/load-tracker.ts";
-import { TrackerRecordError } from "../src/adapters/records/codec.ts";
 import { main, parseArgs, usage } from "../src/cli/main.ts";
+import type { ReadResult } from "../src/data/read-once.ts";
+import type { Answers, TaskRow } from "../src/model/records.ts";
 import { VERSION } from "../src/version.ts";
-import { record } from "./helpers/records.ts";
 
 interface Captured {
   readonly code: number | null;
@@ -32,34 +40,63 @@ async function run(
 ): Promise<Captured> {
   const sink = io();
   const code = await main(argv, sink.io, {
-    currentRelease: async () => ({
-      tag: null,
-      tagVersion: null,
-      commit: null,
-      taggedAt: null,
-      packageVersion: "0.1.0",
-      candidate: null,
-      packageVersionUnreadable: false,
-    }),
-    decisions: async () => ({
-      decisions: [],
-      openQuestions: [],
-      toDos: [],
-    }),
-    planner: async () => ({ milestones: [] }),
+    releaseFrom: async () => RELEASE,
     ...deps,
   });
   return { code, out: sink.captured.out, err: sink.captured.err };
 }
 
-function tracker(records: readonly LoadedRecord[]) {
-  return {
+/** One round of answers. */
+function round(
+  answers: Partial<Answers>,
+  kind: "legacy" | "none" = "legacy",
+): () => Promise<ReadResult> {
+  return async () => ({
+    ok: true,
     root: "/repo",
-    kind: "legacy" as const,
+    kind,
     dataDirectory: ".quest",
-    records,
+    answers: {
+      tasks: [],
+      ready: { ok: true, ids: [] },
+      questions: [],
+      decisions: [],
+      milestones: [],
+      drafts: [],
+      ...answers,
+    },
+    tagOutput: "",
+    warnings: [],
+  });
+}
+
+function row(id: string, status = "To Do"): TaskRow {
+  return {
+    id,
+    title: `Task ${id}`,
+    status,
+    labels: [],
+    acceptanceCriteria: [],
+    updatedAt: null,
+    priority: null,
+    type: null,
+    assignees: null,
+    ordinal: null,
+    milestoneId: null,
+    dependencies: [],
+    path: `.quest/tasks/${id}.json`,
   };
 }
+
+const RELEASE = {
+  tag: null,
+  tagVersion: null,
+  commit: null,
+  taggedAt: null,
+  packageVersion: "0.1.0",
+  candidate: null,
+  packageVersionUnreadable: false,
+};
 
 test("VERSION matches package.json", async () => {
   const manifest = JSON.parse(
@@ -97,7 +134,7 @@ test("--json prints the models without serving", async () => {
   const { code, out } = await run(["--json"], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => "opum-tracker",
   });
   expect(code).toBe(0);
@@ -115,9 +152,9 @@ test("--json prints the release alongside the models", async () => {
   const { code, out } = await run(["--json"], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => "opum-tracker",
-    currentRelease: async () => ({
+    releaseFrom: async () => ({
       tag: "v0.1.0",
       tagVersion: "0.1.0",
       commit: "abc1234",
@@ -139,7 +176,7 @@ test("a failed repository-name read prints one line and exits 1 (OTRK-7 item 3)"
   const { code, err } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => {
       const error = new Error(
         "EISDIR: illegal operation on a directory, read",
@@ -159,25 +196,15 @@ test("--json prints the decisions families alongside the models", async () => {
   const { code, out } = await run(["--json"], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1", status: "Paused" })]),
     repositoryName: async () => "opum-tracker",
-    decisions: async () => ({
+    read: round({
+      tasks: [row("OTRK-1", "Paused")],
       decisions: [
         {
           id: "DEC-1",
           title: "Adopt A",
           outcome: "A.",
           status: "accepted",
-        },
-      ],
-      openQuestions: [],
-      toDos: [
-        {
-          id: "OTRK-1",
-          title: "Task OTRK-1",
-          status: "Paused",
-          priority: null,
-          type: null,
         },
       ],
     }),
@@ -194,24 +221,11 @@ test("--json prints the Planner milestones", async () => {
   const { code, out } = await run(["--json"], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1", status: "Done" })]),
     repositoryName: async () => "opum-tracker",
-    planner: async () => ({
+    read: round({
+      tasks: [row("OTRK-1", "Done")],
       milestones: [
-        {
-          id: "M-1",
-          title: "First",
-          status: "open",
-          description: null,
-          tasks: [
-            {
-              id: "OTRK-1",
-              title: "Task OTRK-1",
-              status: "Done",
-              missing: false,
-            },
-          ],
-        },
+        { id: "M-1", title: "First", status: "open", taskIds: ["OTRK-1"] },
       ],
     }),
   });
@@ -223,53 +237,33 @@ test("--json prints the Planner milestones", async () => {
   expect(model.planner.milestones[0]?.tasks[0]?.id).toBe("OTRK-1");
 });
 
-test("a failed planner read prints one line and exits 1", async () => {
-  const { code, err } = await run([], {
+test("a failed read prints one line and exits 1, without serving", async () => {
+  let started = false;
+  const { code, out, err } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
-    repositoryName: async () => "opum-tracker",
-    planner: async () => {
-      throw new TrackerRecordError(
-        "/repo/.quest/planning.json",
-        "planning.json milestones[0] does not match the known milestone schema",
-      );
+    read: async () => ({
+      ok: false,
+      sentence: "Opum Tasks reports an invalid record.",
+    }),
+    start: () => {
+      started = true;
+      throw new Error("not reached");
     },
   });
   expect(code).toBe(1);
-  expect(err).toHaveLength(1);
-  expect(err[0]).toContain("could not read the planner");
-  expect(err[0]).toContain("/repo/.quest/planning.json");
-  expect(err[0]).not.toContain("    at ");
-});
-
-test("a failed decisions read prints one line and exits 1", async () => {
-  const { code, err } = await run([], {
-    cwd: "/repo",
-    rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
-    repositoryName: async () => "opum-tracker",
-    decisions: async () => {
-      throw new TrackerRecordError(
-        "/repo/.quest/planning.json",
-        "planning.json is not valid JSON",
-      );
-    },
-  });
-  expect(code).toBe(1);
-  expect(err).toHaveLength(1);
-  expect(err[0]).toContain("could not read the decisions");
-  expect(err[0]).toContain("/repo/.quest/planning.json");
-  expect(err[0]).not.toContain("    at ");
+  expect(started).toBe(false);
+  expect(out).toEqual([]);
+  expect(err).toEqual(["opum-tracker: Opum Tasks reports an invalid record."]);
 });
 
 test("a failed release read prints one line and exits 1", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => "opum-tracker",
-    currentRelease: async () => {
+    releaseFrom: async () => {
       const error = new Error(
         "EACCES: permission denied",
       ) as NodeJS.ErrnoException;
@@ -289,7 +283,7 @@ test("serving returns null (keep the process alive) and prints the URL", async (
   const { code, out } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => "opum-tracker",
     start: () => {
       started = true;
@@ -303,23 +297,6 @@ test("serving returns null (keep the process alive) and prints the URL", async (
   expect(code).toBeNull();
   expect(started).toBe(true);
   expect(out.join("\n")).toContain("http://127.0.0.1:1234/");
-});
-
-test("a failed load exits 1 and names the file", async () => {
-  const { code, err } = await run([], {
-    cwd: "/repo",
-    rootIsDirectory: async () => true,
-    load: async () => {
-      throw new TrackerRecordError(
-        "/repo/.quest/tasks/X.json",
-        "unknown task record schema version 2",
-      );
-    },
-    repositoryName: async () => "opum-tracker",
-  });
-  expect(code).toBe(1);
-  expect(err.join("\n")).toContain("/repo/.quest/tasks/X.json");
-  expect(err.join("\n")).toContain("unknown task record schema version 2");
 });
 
 test("parseArgs accepts the root and port flags", () => {
@@ -346,12 +323,7 @@ test("none prints a stderr note and still reports the model", async () => {
   const { code, err } = await run(["--json"], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => ({
-      root: "/repo",
-      kind: "none",
-      dataDirectory: ".opum/tasks",
-      records: [],
-    }),
+    read: round({}, "none"),
     repositoryName: async () => "opum-tracker",
   });
   expect(code).toBe(0);
@@ -370,7 +342,7 @@ test("a server start failure prints one line and exits 1", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => tracker([record({ id: "OTRK-1" })]),
+    read: round({ tasks: [row("OTRK-1")] }),
     repositoryName: async () => "opum-tracker",
     start: () => {
       throw new Error("EADDRINUSE: address already in use");
@@ -383,44 +355,54 @@ test("a server start failure prints one line and exits 1", async () => {
   expect(err[0]).not.toContain("    at ");
 });
 
-test("the fail-closed line names the error class", async () => {
+test("a read that throws prints one line, never a stack trace", async () => {
   const { code, err } = await run([], {
     cwd: "/repo",
     rootIsDirectory: async () => true,
-    load: async () => {
-      throw new TrackerRecordError("/x.json", "bad");
+    read: async () => {
+      throw new Error("spawn EMFILE");
     },
-    repositoryName: async () => "opum-tracker",
   });
   expect(code).toBe(1);
-  expect(err).toHaveLength(1);
-  expect(err.join("\n")).toContain("TrackerRecordError");
+  expect(err).toEqual(["opum-tracker: spawn EMFILE"]);
 });
 
-test("main runs against the real malformed and unknown-version fixtures (AC12)", async () => {
-  const malformed = await run([
-    "--json",
-    "--root",
-    join(import.meta.dirname, "fixtures", "malformed"),
-  ]);
-  expect(malformed.code).toBe(1);
-  expect(malformed.err.join("\n")).toContain("not valid JSON");
-
-  const unknown = await run([
-    "--json",
-    "--root",
-    join(import.meta.dirname, "fixtures", "unknown-version"),
-  ]);
-  expect(unknown.code).toBe(1);
-  expect(unknown.err.join("\n")).toContain("schemaVersion 2");
-
-  const unknownSchema = await run([
-    "--json",
-    "--root",
-    join(import.meta.dirname, "fixtures", "unknown-schema"),
-  ]);
-  expect(unknownSchema.code).toBe(1);
-  expect(unknownSchema.err.join("\n")).toContain(
-    "is not on this tracker's $schema allow list (none known)",
-  );
-});
+// Windows does not let the current folder be deleted.
+test.skipIf(process.platform === "win32").each([false, true])(
+  "started in a folder that no longer exists (--root given: %s): one sentence, exit 1, nothing started",
+  (withRoot) => {
+    const top = mkdtempSync(join(tmpdir(), "otrk18-gone-"));
+    try {
+      const gone = join(top, "gone");
+      const tools = join(top, "tools");
+      const marker = join(top, "started.txt");
+      mkdirSync(gone);
+      mkdirSync(tools);
+      writeFileSync(
+        join(tools, "git"),
+        `#!/bin/sh\necho ran >> "${marker}"\n`,
+        { mode: 0o755 },
+      );
+      const args = [resolve("dist/bin/opum-tracker.js"), "--json"];
+      if (withRoot) args.push("--root", top);
+      // The child deletes its own folder, and the program inherits it.
+      const script = `require("node:fs").rmdirSync(${JSON.stringify(gone)});
+const run = require("node:child_process").spawnSync(process.execPath, ${JSON.stringify(args)}, { stdio: "inherit", timeout: 10000 });
+process.exitCode = run.status ?? 2;`;
+      const result = spawnSync(process.execPath, ["-e", script], {
+        cwd: gone,
+        encoding: "utf8",
+        env: { PATH: tools, HOME: top },
+        timeout: 20_000,
+      });
+      expect(result.stderr).toBe(
+        "The current folder no longer exists. Change to another folder and try again.\n",
+      );
+      expect(result.stdout).toBe("");
+      expect(result.status).toBe(1);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  },
+);

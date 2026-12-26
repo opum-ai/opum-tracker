@@ -1,15 +1,33 @@
 import { createHash } from "node:crypto";
 
 import { BOTH_PRESENT_READ_NOTICE } from "../domain/data-directory.ts";
-import {
-  type IssueRow,
-  statusToken,
-  visibleLabels,
-} from "../application/issues.ts";
 import type { CurrentRelease } from "../application/current-release.ts";
-import type { LoadedDecisions } from "../application/decisions.ts";
-import type { LoadedPlanner } from "../application/planner.ts";
-import type { OverviewModel } from "../application/overview.ts";
+import type { TrackerJson } from "../model/json.ts";
+
+type OverviewModel = TrackerJson["overview"];
+type IssueRow = TrackerJson["issues"][number];
+type LoadedDecisions = TrackerJson["decisions"];
+type LoadedPlanner = TrackerJson["planner"];
+
+/** The status filter's token for a raw status. */
+function statusToken(status: string): "todo" | "inprogress" | "done" | "other" {
+  if (status === "To Do") return "todo";
+  if (status === "In Progress" || status === "Paused") return "inprogress";
+  if (status === "Done" || status === "Closed") return "done";
+  return "other";
+}
+
+/** Labels shown as chips: at most three, with the security marker separate. */
+function visibleLabels(row: IssueRow): readonly string[] {
+  return row.labels
+    .filter((label) => label !== "security" && label !== "consent")
+    .slice(0, 3);
+}
+
+/** A field of a record that may be absent, or a dash. */
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "—";
+}
 
 /** Escape every record-derived value before it reaches the page (criterion 12). */
 export function escapeHtml(value: string): string {
@@ -144,8 +162,8 @@ ${decisions.decisions
   <td><code>${escapeHtml(decision.id)}</code></td>
   <td>${escapeHtml(decision.title)}</td>
   <td>${escapeHtml(decision.status)}</td>
-  <td>${escapeHtml(decision.decidedBy ?? "—")}</td>
-  <td>${escapeHtml(decision.at ?? "—")}</td>
+  <td>${escapeHtml(text(decision.decidedBy))}</td>
+  <td>${escapeHtml(text(decision.at))}</td>
 </tr>`,
   )
   .join("\n")}
@@ -164,7 +182,7 @@ ${decisions.openQuestions
   <td><code>${escapeHtml(question.id)}</code></td>
   <td>${escapeHtml(question.title)}</td>
   <td>${escapeHtml(question.status)}</td>
-  <td>${escapeHtml(question.createdAt ?? "—")}</td>
+  <td>${escapeHtml(text(question.createdAt))}</td>
 </tr>`,
   )
   .join("\n")}

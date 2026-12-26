@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { TrackerRecordError } from "../src/adapters/records/codec.ts";
-import { DuplicateTaskIdError } from "../src/application/load-tracker.ts";
+import { DuplicateTaskIdError } from "./helpers/old-load-tracker.ts";
 import {
   boundDisplayedUri,
   escapeNonPrintable,

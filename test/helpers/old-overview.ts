@@ -1,6 +1,6 @@
-import type { DataDirectoryKind } from "../domain/data-directory.ts";
-import type { TaskRecord } from "../domain/task-record.ts";
-import type { LoadedRecord, LoadedTracker } from "./load-tracker.ts";
+import type { DataDirectoryKind } from "../../src/domain/data-directory.ts";
+import type { TaskRecord } from "../../src/domain/task-record.ts";
+import type { LoadedRecord, LoadedTracker } from "./old-load-tracker.ts";
 
 /**
  * The single definition of "this task is finished with" used by the page.

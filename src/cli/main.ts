@@ -1,13 +1,16 @@
 import { stat } from "node:fs/promises";
 
-import { buildIssueRows } from "../application/issues.ts";
-import type { LoadedTracker } from "../application/load-tracker.ts";
-import { loadTracker } from "../application/load-tracker.ts";
-import { buildOverview } from "../application/overview.ts";
 import { readRepositoryName } from "../application/repository.ts";
-import { readCurrentRelease } from "../application/current-release.ts";
-import { loadDecisions } from "../application/decisions.ts";
-import { loadPlanner } from "../application/planner.ts";
+import { releaseFrom } from "../application/current-release.ts";
+import type { FileTimes } from "../data/file-times.ts";
+import { createLive, type LiveClock } from "../data/live.ts";
+import { folderSource, watchedTimes } from "../data/project-folder.ts";
+import { type Asking, readOnce, type ReadResult } from "../data/read-once.ts";
+import { createRunner } from "../data/run-command.ts";
+import { readSettled, type Settled } from "../data/settle.ts";
+import { startRuleProject } from "../data/start-program.ts";
+import { BOTH_PRESENT_READ_NOTICE } from "../domain/data-directory.ts";
+import { buildJson, type TrackerJson } from "../model/json.ts";
 import type { Server, ServerOptions } from "../server/serve.ts";
 import { startServer } from "../server/serve.ts";
 import { VERSION } from "../version.ts";
@@ -22,13 +25,138 @@ export interface CliIO {
 /** Injectable edges, so the CLI is testable without a filesystem or a socket. */
 export interface CliDeps {
   readonly cwd?: string;
-  readonly load?: typeof loadTracker;
   readonly start?: (options: ServerOptions) => Server | Promise<Server>;
   readonly repositoryName?: typeof readRepositoryName;
-  readonly currentRelease?: typeof readCurrentRelease;
-  readonly decisions?: typeof loadDecisions;
-  readonly planner?: typeof loadPlanner;
   readonly rootIsDirectory?: (path: string) => Promise<boolean>;
+  /** One round of questions. */
+  readonly read?: (
+    startFolder: string,
+    signal?: AbortSignal,
+    asking?: Asking,
+  ) => Promise<ReadResult>;
+  /** The file times looked at before and after a round. */
+  readonly readTimes?: () => Promise<FileTimes>;
+  /** The clock of the limits of time. */
+  readonly clock?: LiveClock;
+  /** Only for the test that shows why the second look is needed. */
+  readonly verify?: boolean;
+  /** The release from the tags that round listed. */
+  readonly releaseFrom?: typeof releaseFrom;
+  /** Takes what ends every command and the server, for Ctrl+C and SIGTERM. */
+  readonly atStop?: (stop: () => Promise<void>) => void;
+}
+
+function noRecords(root: string): string {
+  return `opum-tracker: no Opum Tasks data directory in ${root} (.opum/tasks/ or .quest/); the page has no records.`;
+}
+
+const INCOMPLETE =
+  "Warning: the records kept changing, so this output may be incomplete.";
+
+interface Gathered {
+  readonly data: TrackerJson;
+  /** The records never stayed quiet; see {@link Settled.incomplete}. */
+  readonly incomplete: boolean;
+}
+
+/** The name and the release that belong to one round's answers, or the line
+ * that says which of them could not be read. */
+type Facts =
+  | {
+      readonly repository: string;
+      readonly release: Awaited<ReturnType<typeof releaseFrom>>;
+      readonly warnings: readonly string[];
+    }
+  | { readonly failure: string };
+
+async function readFacts(
+  result: Extract<ReadResult, { ok: true }>,
+  deps: CliDeps,
+): Promise<Facts> {
+  let repository: string;
+  try {
+    repository = await (deps.repositoryName ?? readRepositoryName)(
+      result.root,
+      result.dataDirectory,
+    );
+  } catch (error) {
+    // OTRK-7 item 3: an unreadable workspace.toml (EACCES, EISDIR) is one
+    // line naming the reason, never an uncaught stack trace.
+    return {
+      failure: `opum-tracker: could not read the repository name: ${formatLoadError(error)}`,
+    };
+  }
+  const warnings: string[] = [];
+  try {
+    const release = await (deps.releaseFrom ?? releaseFrom)(
+      result.root,
+      result.tagOutput,
+      { warn: (line) => warnings.push(line) },
+    );
+    return { repository, release, warnings };
+  } catch (error) {
+    return {
+      failure: `opum-tracker: could not read the current release: ${formatLoadError(error)}`,
+    };
+  }
+}
+
+/**
+ * What `--json` prints and the page shows: everything comes from the commands;
+ * no record is read here. Null once the reason is on stderr.
+ */
+async function gather(
+  io: CliIO,
+  deps: CliDeps,
+  read: (signal: AbortSignal, asking: Asking) => Promise<ReadResult>,
+  readTimes: () => Promise<FileTimes>,
+  stop: AbortSignal,
+): Promise<Gathered | null> {
+  let settled: Settled;
+  // Read within the round, so that its second look covers them too.
+  const factsOf = new WeakMap<ReadResult, Facts>();
+  try {
+    settled = await readSettled({
+      read: async (signal, asking) => {
+        const result = await read(signal, asking);
+        if (result.ok) factsOf.set(result, await readFacts(result, deps));
+        return result;
+      },
+      readTimes,
+      signal: stop,
+      ...(deps.clock === undefined ? {} : { clock: deps.clock }),
+      ...(deps.verify === undefined ? {} : { verify: deps.verify }),
+    });
+  } catch (error) {
+    // A command ended by Ctrl+C is not an error to report.
+    if (!stop.aborted) io.err(`opum-tracker: ${formatLoadError(error)}`);
+    return null;
+  }
+  const { result, incomplete } = settled;
+  if (!result.ok) {
+    io.err(`opum-tracker: ${result.sentence}`);
+    return null;
+  }
+  if (result.kind === "both") io.err(BOTH_PRESENT_READ_NOTICE);
+  if (result.kind === "none") io.err(noRecords(result.root));
+  for (const warning of result.warnings) io.err(warning);
+  if (incomplete) io.err(INCOMPLETE);
+
+  // Set for every result of `read` above.
+  const facts = factsOf.get(result) as Facts;
+  if ("failure" in facts) {
+    io.err(facts.failure);
+    return null;
+  }
+  for (const warning of facts.warnings) io.err(warning);
+
+  const data = buildJson(result.answers, {
+    repository: facts.repository,
+    kind: result.kind,
+    dataDirectory: result.dataDirectory,
+    release: facts.release,
+  });
+  return { data, incomplete };
 }
 
 export const usage = `opum tracker ${VERSION}
@@ -135,8 +263,17 @@ export async function main(
     return 0;
   }
 
-  const root = parsed.root ?? deps.cwd ?? process.cwd();
-  const load = deps.load ?? loadTracker;
+  let root: string;
+  try {
+    // Asked also with --root: from a deleted folder nothing is started.
+    const here = deps.cwd ?? process.cwd();
+    root = parsed.root ?? here;
+  } catch {
+    io.err(
+      "The current folder no longer exists. Change to another folder and try again.",
+    );
+    return 1;
+  }
 
   const rootIsDirectory =
     deps.rootIsDirectory ??
@@ -152,105 +289,51 @@ export async function main(
     return 1;
   }
 
-  let loaded: LoadedTracker;
-  try {
-    loaded = await load(root, { warn: (line) => io.err(line) });
-  } catch (error) {
-    const name = error instanceof Error ? error.name : "Error";
-    io.err(`opum-tracker: ${name}: ${formatLoadError(error)}`);
-    return 1;
-  }
+  const runner = createRunner({
+    project: await startRuleProject(root),
+    startFolder: root,
+  });
+  // Nothing is looked at or started until a page asks.
+  const live = createLive({ startFolder: root, runner });
+  let server: Server | undefined;
+  const stopping = new AbortController();
+  deps.atStop?.(async () => {
+    stopping.abort();
+    server?.stop(true);
+    await live.stop();
+  });
 
-  if (loaded.kind === "none") {
-    io.err(
-      `opum-tracker: no Opum Tasks data directory in ${root} (.opum/tasks/ or .quest/); the page has no records.`,
-    );
-  }
-
-  let repository: string;
-  try {
-    repository = await (deps.repositoryName ?? readRepositoryName)(
-      root,
-      loaded.dataDirectory,
-    );
-  } catch (error) {
-    // OTRK-7 item 3: an unreadable workspace.toml (EACCES, EISDIR) is one
-    // line naming the reason, never an uncaught stack trace.
-    io.err(
-      `opum-tracker: could not read the repository name: ${formatLoadError(error)}`,
-    );
-    return 1;
-  }
-
-  let release: Awaited<ReturnType<typeof readCurrentRelease>>;
-  try {
-    release = await (deps.currentRelease ?? readCurrentRelease)(root, {
-      warn: (line) => io.err(line),
-    });
-  } catch (error) {
-    io.err(
-      `opum-tracker: could not read the current release: ${formatLoadError(error)}`,
-    );
-    return 1;
-  }
-
-  let decisions: Awaited<ReturnType<typeof loadDecisions>>;
-  try {
-    decisions = await (deps.decisions ?? loadDecisions)(
-      loaded.root,
-      loaded.dataDirectory,
-      loaded.records,
-    );
-  } catch (error) {
-    io.err(
-      `opum-tracker: could not read the decisions: ${formatLoadError(error)}`,
-    );
-    return 1;
-  }
-
-  let planner: Awaited<ReturnType<typeof loadPlanner>>;
-  try {
-    planner = await (deps.planner ?? loadPlanner)(
-      loaded.root,
-      loaded.dataDirectory,
-      loaded.records,
-    );
-  } catch (error) {
-    io.err(
-      `opum-tracker: could not read the planner: ${formatLoadError(error)}`,
-    );
-    return 1;
-  }
+  // The folder Git names, shared by the looks and the commands of a round.
+  const folders = folderSource(root);
+  const gathered = await gather(
+    io,
+    deps,
+    (signal, asking) =>
+      deps.read === undefined
+        ? readOnce(root, runner, { signal, asking, folders })
+        : deps.read(root, signal, asking),
+    deps.readTimes ??
+      (async () => {
+        const project = await folders.forLook(runner, stopping.signal);
+        return watchedTimes(root, project);
+      }),
+    stopping.signal,
+  );
+  if (gathered === null) return 1;
+  const { data, incomplete } = gathered;
 
   if (parsed.json) {
-    io.out(
-      JSON.stringify(
-        {
-          repository,
-          kind: loaded.kind,
-          dataDirectory: loaded.dataDirectory,
-          overview: buildOverview(loaded, repository),
-          issues: buildIssueRows(loaded.records),
-          release,
-          decisions,
-          planner,
-        },
-        null,
-        2,
-      ),
-    );
+    // The one extra key, after all others, and only when it is true.
+    const printed = incomplete ? { ...data, stillChanging: true } : data;
+    io.out(JSON.stringify(printed, null, 2));
     return 0;
   }
 
   const start = deps.start ?? startServer;
-  let server: Server;
   try {
     server = await start({
-      loaded,
-      repository,
-      release,
-      decisions,
-      planner,
+      data,
+      live,
       ...(parsed.port === undefined ? {} : { port: parsed.port }),
     });
   } catch (error) {
@@ -258,7 +341,7 @@ export async function main(
     io.err(`opum-tracker: could not start the server on 127.0.0.1: ${message}`);
     return 1;
   }
-  io.out(`Opum Tracker for ${repository}`);
+  io.out(`Opum Tracker for ${data.repository}`);
   io.out(`Serving ${server.url.toString()}`);
   io.out("Press Ctrl+C to stop.");
   return null;

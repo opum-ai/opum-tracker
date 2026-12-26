@@ -1,22 +1,19 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { resolveDataDirectory } from "../adapters/data-directory.ts";
-import {
-  decodeRecordBytes,
-  parseTaskRecord,
-  TrackerRecordError,
-} from "../adapters/records/codec.ts";
+import { resolveDataDirectory } from "../../src/adapters/data-directory.ts";
+import { TrackerRecordError } from "../../src/adapters/records/codec.ts";
 import {
   activeDataDirectory,
   BOTH_PRESENT_READ_NOTICE,
   type DataDirectoryKind,
-} from "../domain/data-directory.ts";
+} from "../../src/domain/data-directory.ts";
 import {
   checkRecordVersion,
   UnknownRecordVersionError,
-} from "../domain/record-version.ts";
-import type { TaskRecord } from "../domain/task-record.ts";
+} from "../../src/domain/record-version.ts";
+import type { TaskRecord } from "../../src/domain/task-record.ts";
+import { decodeRecordBytes, parseTaskRecord } from "./old-codec.ts";
 
 /** Where records sit beneath the active data directory, in the order a reader
  * should see them. Mirrors opum-tasks' `TASK_LOCATIONS`. */

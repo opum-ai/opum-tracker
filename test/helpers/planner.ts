@@ -1,4 +1,4 @@
-import type { LoadedPlanner } from "../../src/application/planner.ts";
+import type { LoadedPlanner } from "./old-planner.ts";
 
 /** The Planner family, empty. */
 export const noPlanner: LoadedPlanner = { milestones: [] };

@@ -24,6 +24,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +45,7 @@ if (!existsSync(startProgramPath)) {
     `dist/data/start-program.js is missing; run the build before this script`,
   );
 }
-const { planStart, projectFolder } = await import(
+const { planStart, startRuleProject } = await import(
   pathToFileURL(startProgramPath).href
 );
 
@@ -116,6 +117,21 @@ function nodeOnlyEnvironment(home, extraPath) {
   env.HOME = home;
   if (process.platform === "win32") env.USERPROFILE = home;
   return env;
+}
+
+/** A folder for PATH that holds Git; a link, so nothing else comes with it. */
+async function gitFolder(work) {
+  const planned = await planStart("git", [], {
+    project: await startRuleProject(work),
+    startFolder: work,
+    env: process.env,
+  });
+  const git = planned.argv[0];
+  if (process.platform === "win32") return dirname(git);
+  const folder = join(work, "git bin");
+  mkdirSync(folder);
+  symlinkSync(git, join(folder, "git"));
+  return folder;
 }
 
 /** Spawn the packed program, wait for its serving line, and return the URL. */
@@ -291,8 +307,8 @@ function installPublishedCommands(work) {
 }
 
 /** Plan a start and require that the tracker's own Node is what starts. */
-function planNodeStart(name, args, options) {
-  const plan = planStart(name, args, options);
+async function planNodeStart(name, args, options) {
+  const plan = await planStart(name, args, options);
   if (plan.argv[0] !== process.execPath)
     throw new Error(
       `${name} is started with ${plan.argv[0]}, expected the tracker's own Node ${process.execPath}`,
@@ -309,8 +325,16 @@ export async function main() {
     cpSync(join(root, "test", "fixtures", "legacy"), project, {
       recursive: true,
     });
+    // The page is read through Opum Tasks, which wants a Git project that is
+    // set up.
+    writeFileSync(
+      join(project, ".quest", "workspace.toml"),
+      'schemaVersion = 1\nname = "legacy"\ntaskIdPrefix = "OTRK"\n',
+    );
+    runChecked("git", ["init", "-q", project]);
     const home = join(work, "home");
     mkdirSync(home);
+    const toolsBin = installPublishedCommands(work);
 
     // Spec test 18, first part: Node, no Bun on PATH, and the page.
     const pageEnv = nodeOnlyEnvironment(home, "");
@@ -337,7 +361,10 @@ export async function main() {
     const served = startPackedProgram(
       bin,
       ["--root", project, "--port", "0"],
-      pageEnv,
+      nodeOnlyEnvironment(
+        home,
+        [toolsBin, await gitFolder(work)].join(delimiter),
+      ),
       work,
     );
     let page;
@@ -359,15 +386,18 @@ export async function main() {
 
     // Spec test 19: the published commands, found and started by the
     // tracker's own start-program rule.
-    const toolsBin = installPublishedCommands(work);
     const startEnv = nodeOnlyEnvironment(home, toolsBin);
 
     const startOptions = {
-      project: projectFolder(project),
+      project: await startRuleProject(project),
       startFolder: project,
       env: startEnv,
     };
-    const tasks = planNodeStart("opum-tasks", ["--version"], startOptions);
+    const tasks = await planNodeStart(
+      "opum-tasks",
+      ["--version"],
+      startOptions,
+    );
     const tasksResult = run(tasks.argv[0], tasks.argv.slice(1), {
       env: tasks.env,
       cwd: work,
@@ -377,7 +407,11 @@ export async function main() {
         `opum-tasks answered exit ${tasksResult.status} with ${JSON.stringify(tasksResult.stdout.trim())}, expected ${TASKS_VERSION}`,
       );
 
-    const context = planNodeStart("opum-context", ["--version"], startOptions);
+    const context = await planNodeStart(
+      "opum-context",
+      ["--version"],
+      startOptions,
+    );
     const contextResult = run(context.argv[0], context.argv.slice(1), {
       env: context.env,
       cwd: work,
@@ -390,7 +424,7 @@ export async function main() {
         `opum-context answered exit ${contextResult.status} with ${JSON.stringify(contextResult.stdout.trim())}, expected ${CONTEXT_VERSION}`,
       );
 
-    const probe = planNodeStart(
+    const probe = await planNodeStart(
       "opum-tracker-start-probe",
       [PROBE_ARGUMENT],
       startOptions,

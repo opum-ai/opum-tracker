@@ -1,8 +1,5 @@
-import type {
-  LoadedRecord,
-  TaskLocation,
-} from "../../src/application/load-tracker.ts";
 import type { TaskRecord } from "../../src/domain/task-record.ts";
+import type { LoadedRecord, TaskLocation } from "./old-load-tracker.ts";
 
 /** A structurally complete task record with only the interesting fields set. */
 export function task(

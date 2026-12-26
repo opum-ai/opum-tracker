@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 
-import { buildIssueRows } from "../src/application/issues.ts";
-import type { LoadedRecord } from "../src/application/load-tracker.ts";
-import type { LoadedDecisions } from "../src/application/decisions.ts";
-import type { LoadedPlanner } from "../src/application/planner.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
-import { buildOverview } from "../src/application/overview.ts";
 import { BOTH_PRESENT_READ_NOTICE } from "../src/domain/data-directory.ts";
 import { escapeHtml, renderPage } from "../src/server/render.ts";
 import { noDecisions } from "./helpers/decisions.ts";
+import type { LoadedDecisions } from "./helpers/old-decisions.ts";
+import { buildIssueRows } from "./helpers/old-issues.ts";
+import type { LoadedRecord } from "./helpers/old-load-tracker.ts";
+import { buildOverview } from "./helpers/old-overview.ts";
+import type { LoadedPlanner } from "./helpers/old-planner.ts";
 import { noPlanner } from "./helpers/planner.ts";
 import { record } from "./helpers/records.ts";
 

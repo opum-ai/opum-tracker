@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { TrackerRecordError } from "../src/adapters/records/codec.ts";
-import type { LoadedRecord } from "../src/application/load-tracker.ts";
-import { loadDecisions } from "../src/application/decisions.ts";
+import { loadDecisions } from "./helpers/old-decisions.ts";
+import type { LoadedRecord } from "./helpers/old-load-tracker.ts";
 import { record } from "./helpers/records.ts";
 
 const roots: string[] = [];

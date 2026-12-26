@@ -1,15 +1,15 @@
-import { TrackerRecordError } from "../adapters/records/codec.ts";
+import { TrackerRecordError } from "../../src/adapters/records/codec.ts";
 import {
   type MilestoneRecord,
   milestoneRecordSchema,
-} from "../domain/milestone-record.ts";
+} from "../../src/domain/milestone-record.ts";
 import {
   assertUniqueById,
   type DecisionFileSystem,
   planningFileSystem,
   readPlanningDocument,
-} from "./decisions.ts";
-import type { LoadedRecord } from "./load-tracker.ts";
+} from "./old-decisions.ts";
+import type { LoadedRecord } from "./old-load-tracker.ts";
 
 /**
  * OTRK-8, Planner ruling A (opum-doc on the operator's behalf, 2026-12-11):

@@ -8,7 +8,7 @@ Decisions and Planner. It reads, and never writes, Opum Tasks records
 
 ## Requirements
 
-Opum Tracker needs Node 22 or newer. Nothing else is required to run it.
+Opum Tracker needs Node 22 or newer. Git and Opum Tasks have to be installed.
 
 ## Install and start
 
@@ -36,8 +36,9 @@ Options:
 - `--help` shows the help text.
 - `--version` prints the version.
 
-The server answers only `GET /`, for the host `127.0.0.1:<port>` or
-`localhost:<port>` (on port 80 the bare host is also accepted). There is no write path.
+The server answers only `GET /`, `GET /api/view` and `GET /api/changes`, for the
+host `127.0.0.1:<port>` or `localhost:<port>` (on port 80 the bare host is also
+accepted). There is no write path.
 
 ## Development
 

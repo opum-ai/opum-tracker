@@ -1,9 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-
-import { planStart, projectFolder } from "../data/start-program.ts";
+import { join } from "node:path";
 
 /**
  * OTRK-5, ruling 3 (opum-doc on the operator's behalf, 2026-12-11):
@@ -12,13 +8,9 @@ import { planStart, projectFolder } from "../data/start-program.ts";
  * recorded' as a valid empty state (...) Milestones stay the Planner's and do
  * not define a release."
  *
- * This module reads git and package.json only. It writes nothing and does not
- * touch the task-record loader.
- *
- * Git is spawned once, with a fixed argv, from the repository root. It can fail
- * for a reason that is not "there are no tags" (git missing, not a repository,
- * a safe.directory refusal); that prints one stderr line through `warn` instead
- * of silently reading as "No release recorded" (N1).
+ * This module puts the release together from a tag listing and package.json.
+ * It starts no program: the listing is asked for through the runner
+ * (src/data/read-once.ts). It writes nothing.
  */
 export interface CurrentRelease {
   /** The newest tag's short name, or null when the repository has none. */
@@ -37,8 +29,8 @@ export interface CurrentRelease {
   readonly candidate: string | null;
 }
 
-export interface ReadCurrentReleaseOptions {
-  /** One line per git or package.json failure. Defaults to stderr. */
+export interface ReleaseFromOptions {
+  /** One line per package.json failure. Defaults to stderr. */
   readonly warn?: (line: string) => void;
 }
 
@@ -48,79 +40,14 @@ interface TagRow {
   readonly at: string;
 }
 
-interface GitResult {
-  readonly exitCode: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-type GitOrError = GitResult | { readonly error: string };
-
 const FIELD_SEPARATOR = "\t";
 // "Newest" is newest by creatordate ACROSS ALL refs/tags (annotated tags by
 // tagger date, lightweight tags by commit date). The commit column dereferences
 // an annotated tag: %(objectname) is the tag OBJECT, not the tagged commit
 // (B1, AC1).
-const TAG_FORMAT =
+export const TAG_FORMAT =
   "%(refname:short)\t%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)\t%(creatordate:iso8601-strict)";
 const MAX_WARNING = 300;
-
-/** Variables that would redirect git to another repository or object store. */
-const REDIRECTING_GIT_VARIABLES = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_NAMESPACE",
-  "GIT_COMMON_DIR",
-  "GIT_PREFIX",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-]);
-
-/** `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` are the same redirect by pair. */
-const REDIRECTING_GIT_PREFIXES = [
-  "GIT_CONFIG_KEY_",
-  "GIT_CONFIG_VALUE_",
-] as const;
-
-/** Windows: do not look for programs in the current folder. */
-const NO_CURRENT_FOLDER = "NoDefaultCurrentDirectoryInExePath";
-
-function isRedirecting(name: string): boolean {
-  return (
-    REDIRECTING_GIT_VARIABLES.has(name) ||
-    REDIRECTING_GIT_PREFIXES.some((prefix) => name.startsWith(prefix))
-  );
-}
-
-/**
- * The child environment, built per call so an inherited GIT_DIR or
- * GIT_WORK_TREE cannot override `-C root` (B1). Exported so a test can inject
- * a source environment and prove the strip.
- */
-export function gitEnvironment(
-  source: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
-  const environment: Record<string, string> = {};
-  for (const [name, value] of Object.entries(source)) {
-    if (
-      value !== undefined &&
-      !isRedirecting(name) &&
-      name.toLowerCase() !== NO_CURRENT_FOLDER.toLowerCase()
-    ) {
-      environment[name] = value;
-    }
-  }
-  environment[NO_CURRENT_FOLDER] = "1";
-  // N3: never lazily fetch a missing object, never prompt on a terminal.
-  environment.GIT_NO_LAZY_FETCH = "1";
-  environment.GIT_TERMINAL_PROMPT = "0";
-  return environment;
-}
 
 /** Collapse to one line and cap it, so a warning never spills or floods. */
 function oneLine(value: string): string {
@@ -130,91 +57,8 @@ function oneLine(value: string): string {
     : collapsed;
 }
 
-function runGit(root: string, args: readonly string[]): GitOrError {
-  try {
-    // OTRK-18: git is found and started by the tracker's own rule
-    // (src/data/start-program.ts): only absolute PATH folders outside the
-    // project count, by the full path, never through a shell.
-    const plan = planStart("git", ["-C", root, ...args], {
-      env: gitEnvironment(),
-      project: projectFolder(root),
-      startFolder: root,
-    });
-    const result = spawnSync(plan.argv[0], plan.argv.slice(1), {
-      encoding: "utf8",
-      env: plan.env,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    if (result.error) return { error: result.error.message };
-    return {
-      exitCode: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    };
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-function isGitError(result: GitOrError): result is { readonly error: string } {
-  return "error" in result;
-}
-
-/** One stderr line for a git call that could not answer (N1). */
-function warnGit(
-  warn: (line: string) => void,
-  what: string,
-  result: GitOrError,
-): void {
-  if (isGitError(result)) {
-    warn(
-      `Warning: could not run git for ${what}: ${oneLine(result.error)}; showing no release recorded.`,
-    );
-    return;
-  }
-  const detail = oneLine(result.stderr);
-  warn(
-    `Warning: git ${what} failed (exit ${result.exitCode ?? "unknown"})${detail === "" ? "" : `: ${detail}`}; showing no release recorded.`,
-  );
-}
-
-function sameDirectory(left: string, right: string): boolean {
-  try {
-    return realpathSync(left) === realpathSync(right);
-  } catch {
-    return resolve(left) === resolve(right);
-  }
-}
-
-function newestTag(root: string, warn: (line: string) => void): TagRow | null {
-  // N2: read only the repository's own tags. A subdirectory would otherwise
-  // discover a parent repository and show ITS tags.
-  const toplevel = runGit(root, ["rev-parse", "--show-toplevel"]);
-  if (isGitError(toplevel) || toplevel.exitCode !== 0) {
-    warnGit(warn, "repository discovery", toplevel);
-    return null;
-  }
-  const discovered = toplevel.stdout.trim();
-  if (discovered === "" || !sameDirectory(root, discovered)) {
-    const where = discovered === "" ? "" : ` (${oneLine(discovered)})`;
-    warn(
-      `Warning: ${root} is not the root of its git repository${where}; showing no release recorded.`,
-    );
-    return null;
-  }
-
-  const listed = runGit(root, [
-    "for-each-ref",
-    "--count=1",
-    "--sort=-creatordate",
-    `--format=${TAG_FORMAT}`,
-    "refs/tags",
-  ]);
-  if (isGitError(listed) || listed.exitCode !== 0) {
-    warnGit(warn, "for-each-ref", listed);
-    return null;
-  }
-  const output = listed.stdout;
+/** The first line of the tag listing in {@link TAG_FORMAT}, or null. */
+function parseTag(output: string): TagRow | null {
   const line = output.split("\n").find((entry) => entry.trim() !== "");
   if (line === undefined) return null;
   const [name, commit, at] = line.split(FIELD_SEPARATOR);
@@ -264,12 +108,14 @@ async function readPackageVersion(
   };
 }
 
-export async function readCurrentRelease(
+/** The current release from a tag listing that was already asked for. */
+export async function releaseFrom(
   root: string,
-  options: ReadCurrentReleaseOptions = {},
+  tagOutput: string,
+  options: ReleaseFromOptions = {},
 ): Promise<CurrentRelease> {
   const warn = options.warn ?? ((line: string) => console.error(line));
-  const tag = newestTag(root, warn);
+  const tag = parseTag(tagOutput);
   const { version: packageVersion, unreadable } = await readPackageVersion(
     root,
     warn,

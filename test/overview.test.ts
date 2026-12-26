@@ -3,13 +3,13 @@ import { expect, test } from "vitest";
 import type {
   LoadedRecord,
   LoadedTracker,
-} from "../src/application/load-tracker.ts";
+} from "./helpers/old-load-tracker.ts";
 import {
   buildOverview,
   criteriaProgress,
   statusBucket,
   statusCounts,
-} from "../src/application/overview.ts";
+} from "./helpers/old-overview.ts";
 import { record } from "./helpers/records.ts";
 
 function tracker(

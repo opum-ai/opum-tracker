@@ -2,46 +2,19 @@ import { expect, test } from "vitest";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 
-import type { LoadedRecord } from "../src/application/load-tracker.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
 import { clientScript, inlineScriptHash } from "../src/server/render.ts";
 import { createHandler, startServer } from "../src/server/serve.ts";
-import { noDecisions } from "./helpers/decisions.ts";
-import { noPlanner } from "./helpers/planner.ts";
+import type { LoadedRecord } from "./helpers/old-load-tracker.ts";
+import { noRelease, pageData } from "./helpers/page-data.ts";
 import { record } from "./helpers/records.ts";
-
-const noRelease: CurrentRelease = {
-  tag: null,
-  tagVersion: null,
-  commit: null,
-  taggedAt: null,
-  packageVersion: null,
-  candidate: null,
-  packageVersionUnreadable: false,
-};
-
-function loaded(records: readonly LoadedRecord[]) {
-  return {
-    root: "/repo",
-    kind: "legacy" as const,
-    dataDirectory: ".quest",
-    records,
-  };
-}
 
 function handler(
   records: readonly LoadedRecord[],
   port = 1234,
   release: CurrentRelease = noRelease,
 ) {
-  return createHandler({
-    loaded: loaded(records),
-    repository: "opum-tracker",
-    port,
-    release,
-    decisions: noDecisions,
-    planner: noPlanner,
-  });
+  return createHandler({ data: pageData(records, release), port });
 }
 
 function request(
@@ -188,14 +161,7 @@ function rawStatus(port: number, message: string): Promise<number | null> {
 }
 
 test("no request over a raw connection ends the server", async () => {
-  const server = await startServer({
-    loaded: loaded([]),
-    repository: "opum-tracker",
-    release: noRelease,
-    decisions: noDecisions,
-    planner: noPlanner,
-    port: 0,
-  });
+  const server = await startServer({ data: pageData(), port: 0 });
   try {
     const host = `Host: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`;
     const cases: ReadonlyArray<readonly [string, string, number]> = [
@@ -224,14 +190,7 @@ test("no request over a raw connection ends the server", async () => {
 });
 
 test("a request with more than one Host line is refused", async () => {
-  const server = await startServer({
-    loaded: loaded([]),
-    repository: "opum-tracker",
-    release: noRelease,
-    decisions: noDecisions,
-    planner: noPlanner,
-    port: 0,
-  });
+  const server = await startServer({ data: pageData(), port: 0 });
   try {
     const right = `127.0.0.1:${server.port}`;
     const get = (lines: readonly string[]) =>
@@ -260,14 +219,7 @@ test("a request with more than one Host line is refused", async () => {
 });
 
 test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
-  const server = await startServer({
-    loaded: loaded([]),
-    repository: "opum-tracker",
-    release: noRelease,
-    decisions: noDecisions,
-    planner: noPlanner,
-    port: 0,
-  });
+  const server = await startServer({ data: pageData(), port: 0 });
   try {
     expect(server.url.hostname).toBe("127.0.0.1");
     expect(server.port).toBeGreaterThan(0);
