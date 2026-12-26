@@ -3,6 +3,6 @@
 .claude/handovers/
 .claude/worktrees/
 
-# Bun
+# Node.js: installed packages and the compiled program
 node_modules/
 dist/

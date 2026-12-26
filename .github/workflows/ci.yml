@@ -138,6 +138,9 @@ jobs:
       - name: compare with the 1.0.0 records
         shell: bash
         run: npx --no-install vitest run test/published-1.0.0.test.ts
+      # A Linux disk tells case apart, so the test is skipped there. On the
+      # other two the step fails when the title selects no test.
       - name: upper and lower case in PATH
+        if: runner.os != 'Linux'
         shell: bash
-        run: npx --no-install vitest run test/start-program.test.ts -t "upper and lower case"
+        run: node scripts/run-titled-test.mjs test/start-program.test.ts "upper and lower case"

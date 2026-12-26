@@ -194,6 +194,13 @@ export function startServer(options: ServerOptions): Promise<Server> {
     server.once("error", reject);
     server.listen(options.port ?? 0, "127.0.0.1", () => {
       server.off("error", reject);
+      // A failed accept is reported here. Without a handler it would end the
+      // program, and the server can go on serving.
+      server.on("error", (error) => {
+        console.error(
+          `opum-tracker: the server reported an error: ${error.message}`,
+        );
+      });
       const address = server.address() as AddressInfo;
       port = address.port;
       handler = createHandler({
