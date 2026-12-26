@@ -132,6 +132,9 @@ jobs:
       - name: large output through a slow pipe
         shell: bash
         run: npx --no-install vitest run test/large-output.test.ts
+      - name: the root of a disk and one PATH
+        shell: bash
+        run: npx --no-install vitest run test/start-program-root.test.ts
       - name: compare with the 1.0.0 records
         shell: bash
         run: npx --no-install vitest run test/published-1.0.0.test.ts

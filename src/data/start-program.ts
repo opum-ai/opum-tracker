@@ -8,6 +8,7 @@
  *
  *   - only absolute PATH folders outside the project count, also when a link
  *     leads into the project;
+ *   - started in the root of a disk, no program is started at all;
  *   - nothing is started from the node_modules/.bin of a folder above the
  *     start folder;
  *   - a program is started by its full path, never through a shell;
@@ -36,16 +37,7 @@ import {
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import {
-  basename,
-  delimiter,
-  dirname,
-  isAbsolute,
-  join,
-  posix,
-  relative,
-  sep,
-} from "node:path";
+import { basename, delimiter, dirname, join, posix, win32 } from "node:path";
 
 /** The environment a lookup reads and a start receives. */
 export type StartEnvironment = Record<string, string | undefined>;
@@ -69,6 +61,30 @@ export interface StartOptions {
   readonly node?: string;
 }
 
+/**
+ * True when `path` is `folder` or lies below it, by the rules of `platform`
+ * (Windows ignores case). The one test for "is inside". Both are absolute paths
+ * that are already resolved. The root of a disk ends in its separator, so one is
+ * added only when it is missing.
+ */
+export function isInside(
+  path: string,
+  folder: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const windows = platform === "win32";
+  const rules = windows ? win32 : posix;
+  const spell = (value: string) => comparable(rules.resolve(value), windows);
+  const outer = spell(folder);
+  const below = outer.endsWith(rules.sep) ? outer : `${outer}${rules.sep}`;
+  const inner = spell(path);
+  return inner === outer || inner.startsWith(below);
+}
+
+function isDiskRoot(folder: string): boolean {
+  return dirname(folder) === folder;
+}
+
 /** True when `folder` is the home folder or lies above it. False when the home
  * folder cannot be determined or does not exist. */
 function holdsHome(folder: string, home: string | undefined): boolean {
@@ -78,10 +94,7 @@ function holdsHome(folder: string, home: string | undefined): boolean {
   } catch {
     return false;
   }
-  // `relative` follows the host's rules: on Windows it ignores case and knows
-  // separators and drive letters.
-  const down = relative(folder, realHome);
-  return down !== ".." && !down.startsWith(`..${sep}`) && !isAbsolute(down);
+  return isInside(realHome, folder);
 }
 
 /**
@@ -178,8 +191,8 @@ function binFoldersAbove(folder: string): readonly string[] {
 
 /**
  * Whether a folder on PATH, or a program file, may decide what starts. False
- * when its real path is the project or inside it, and when the folder, or the
- * folder that really holds the file, is the node_modules/.bin of a folder above
+ * when the start folder is the root of a disk, when its real path is the project
+ * or inside it, and when the folder, or the folder that really holds the file, is the node_modules/.bin of a folder above
  * the start folder. All sides are the system's own spelling of the real path,
  * so a link or another spelling of the same folder (upper or lower case, a
  * Windows short name) still counts.
@@ -200,12 +213,11 @@ function mayStartFrom(
     // A path that cannot be resolved cannot be proven allowed.
     return false;
   }
-  const windows = (options.platform ?? process.platform) === "win32";
-  const project = comparable(realProject, windows);
+  if (isDiskRoot(realStart)) return false;
+  const platform = options.platform ?? process.platform;
+  if (isInside(realPath, realProject, platform)) return false;
+  const windows = platform === "win32";
   const candidate = comparable(realPath, windows);
-  // The real paths follow the host's separator; the host's `sep` splits them.
-  if (candidate === project || candidate.startsWith(`${project}${sep}`))
-    return false;
   const holder = kind === "folder" ? candidate : dirname(candidate);
   return !binFoldersAbove(realStart).some(
     (bin) => comparable(bin, windows) === holder,
@@ -247,7 +259,13 @@ function startEnvironment(
   const windows = (options.platform ?? process.platform) === "win32";
   const separator = windows ? ";" : delimiter;
   const kept = allowedPathDirectories(env, options);
-  const name = Object.keys(env).find((key) => key.toLowerCase() === "path");
+  // One PATH only: the cleaned one, under the spelling the lookup read. A
+  // second spelling left as it was could be the one the started program reads.
+  const names = Object.keys(env).filter((key) => key.toLowerCase() === "path");
+  for (const key of names) delete startEnv[key];
+  const name =
+    ["PATH", "Path", "path"].find((key) => typeof env[key] === "string") ??
+    names[0];
   if (name !== undefined) startEnv[name] = kept.join(separator);
   return startEnv;
 }
@@ -477,6 +495,17 @@ export function planStart(
   if (command.includes("/") || command.includes("\\")) {
     throw startRefused(
       `cannot start ${JSON.stringify(command)}: the tracker starts a program only by its name on PATH, never by a path. Nothing was started.`,
+    );
+  }
+  let start = options.startFolder;
+  try {
+    start = realpathSync.native(start);
+  } catch {
+    // Not resolvable: the lookup below then finds nothing.
+  }
+  if (isDiskRoot(start)) {
+    throw startRefused(
+      `cannot start ${command}: the tracker was started in ${start}, the root of a disk, so it cannot tell the project's own programs from any other. Nothing was started. Start it in a project folder.`,
     );
   }
   const found = findProgram(command, options);
