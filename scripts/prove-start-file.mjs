@@ -217,11 +217,10 @@ function packAndInstall(work) {
     tarball,
   ]);
   // npm's global layout: lib/node_modules on POSIX, node_modules on Windows.
-  const packageRoot = join(
-    prefix,
-    process.platform === "win32" ? "node_modules" : "lib",
-    "node_modules",
-  );
+  const packageRoot =
+    process.platform === "win32"
+      ? join(prefix, "node_modules")
+      : join(prefix, "lib", "node_modules");
   const manifest = JSON.parse(
     readFileSync(
       join(packageRoot, "@opum-ai", "tracker", "package.json"),

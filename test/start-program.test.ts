@@ -247,6 +247,10 @@ test("a command that is a path is refused: the tracker looks up names only", () 
   }
 });
 
+// The Windows fixtures below are spelled as the lookup asks for them: the
+// probe appends the PATHEXT extensions it narrowed (uppercase .EXE, .CMD,
+// .BAT), and a case-sensitive file system must find that exact name. Windows
+// itself ignores case, so the same spelling is the one a real probe uses.
 test("on Windows a command file is read for the Node program behind it, which Tracker's own Node starts", () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
@@ -254,7 +258,7 @@ test("on Windows a command file is read for the Node program behind it, which Tr
   writeFileSync(fakeNode, "unused");
   // The npm shape: node.exe is named, and the real entry is `%dp0%\fake.js`.
   writeFileSync(
-    join(dir, "fake.cmd"),
+    join(dir, "fake.CMD"),
     '@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\n"%_prog%"  "%dp0%\\fake.js" %*\r\n',
   );
   writeFileSync(join(dir, "fake.js"), "export {};\n");
@@ -274,7 +278,7 @@ test("on Windows a command file is read for the Node program behind it, which Tr
 test("on Windows a command file without a Node program behind it starts nothing", () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
-  writeFileSync(join(dir, "fake.cmd"), "@ECHO off\r\necho hello\r\n");
+  writeFileSync(join(dir, "fake.CMD"), "@ECHO off\r\necho hello\r\n");
   let thrown: unknown;
   try {
     planStart("fake", [], {
@@ -294,8 +298,8 @@ test("on Windows a command file without a Node program behind it starts nothing"
 test("on Windows a program that is not a Node program is started only as an .exe", () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
-  writeFileSync(join(dir, "tool.exe"), "");
-  writeFileSync(join(dir, "tool.com"), "");
+  writeFileSync(join(dir, "tool.EXE"), "");
+  writeFileSync(join(dir, "tool.COM"), "");
   writeFileSync(join(dir, "bare"), "");
   const options = {
     platform: "win32" as const,
@@ -306,10 +310,10 @@ test("on Windows a program that is not a Node program is started only as an .exe
   expect(findProgram("tool", options)).toBe(join(dir, "tool.EXE"));
   const plan = planStart("tool", [], options);
   expect(plan.argv[0]).toBe(join(dir, "tool.EXE"));
-  // The .com and the extensionless file are never a hit, whatever PATHEXT says.
+  // The .COM and the extensionless file are never a hit, whatever PATHEXT says.
   expect(findProgram("other", options)).toBeNull();
   const env = { ...options.env, PATHEXT: ".COM" };
-  writeFileSync(join(dir, "only.exe"), "");
+  writeFileSync(join(dir, "only.EXE"), "");
   // A PATHEXT without .exe still finds the .exe: it is the one extension the
   // tracker starts, whatever PATHEXT lists.
   expect(findProgram("only", { ...options, env })).toBe(join(dir, "only.EXE"));
@@ -317,7 +321,7 @@ test("on Windows a program that is not a Node program is started only as an .exe
 
 test("on Windows the cleaned PATH keeps only absolute folders outside the project", () => {
   const work = scene();
-  writeFake(work.outside, "git.exe", join(work.root, "started-win-git.txt"));
+  writeFake(work.outside, "git.EXE", join(work.root, "started-win-git.txt"));
   const dir = tempDir("otrk18-win-");
   const env = {
     Path: [
