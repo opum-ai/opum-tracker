@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { createHash } from "node:crypto";
+import { connect } from "node:net";
 
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
 import type { CurrentRelease } from "../src/application/current-release.ts";
@@ -156,6 +157,69 @@ test("GET on any other path is 404", () => {
 test("every non-GET method is 404: there is no write path", () => {
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     expect(handler([])(request(1234, undefined, "/", method)).status).toBe(404);
+  }
+});
+
+/** Send bytes over a raw connection and return the status of the first answer,
+ * or null when the server closed without one. */
+function rawStatus(port: number, message: string): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => socket.write(message));
+    let answer = "";
+    socket.setEncoding("latin1");
+    socket.setTimeout(5_000, () => {
+      socket.destroy();
+      reject(new Error("no answer"));
+    });
+    const done = () => {
+      const match = /^HTTP\/1\.1 (\d{3})/.exec(answer);
+      resolve(match ? Number(match[1]) : null);
+    };
+    socket.on("data", (chunk) => {
+      answer += chunk;
+      if (answer.includes("\r\n\r\n")) {
+        done();
+        socket.destroy();
+      }
+    });
+    socket.on("end", done);
+    socket.on("error", reject);
+  });
+}
+
+test("no request over a raw connection ends the server", async () => {
+  const server = await startServer({
+    loaded: loaded([]),
+    repository: "opum-tracker",
+    release: noRelease,
+    decisions: noDecisions,
+    planner: noPlanner,
+    port: 0,
+  });
+  try {
+    const host = `Host: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`;
+    const cases: ReadonlyArray<readonly [string, string, number]> = [
+      ["TRACE /", `TRACE / HTTP/1.1\r\n${host}`, 404],
+      ["OPTIONS *", `OPTIONS * HTTP/1.1\r\n${host}`, 400],
+      ["absolute target", `GET http://example.test/ HTTP/1.1\r\n${host}`, 200],
+      ["broken percent encoding", `GET /%zz%2 HTTP/1.1\r\n${host}`, 404],
+      ["long URL", `GET /${"a".repeat(8_000)} HTTP/1.1\r\n${host}`, 404],
+      ["too long URL", `GET /${"a".repeat(70_000)} HTTP/1.1\r\n${host}`, 431],
+      [
+        "empty Host",
+        "GET / HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n",
+        421,
+      ],
+      ["broken request line", "NOT A REQUEST\r\n\r\n", 400],
+    ];
+    for (const [name, message, status] of cases) {
+      expect(await rawStatus(server.port, message), name).toBe(status);
+      const after = await fetch(`http://127.0.0.1:${server.port}/`);
+      expect(after.status, `GET after ${name}`).toBe(200);
+      await after.text();
+    }
+  } finally {
+    server.stop(true);
   }
 });
 

@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import type { CurrentRelease } from "../application/current-release.ts";
@@ -86,6 +86,40 @@ export function createHandler(
   };
 }
 
+/**
+ * The path of a request target: `/...` as sent, or the path of an absolute
+ * `http://host/...` target. Null for anything else, such as `*`. The Host
+ * header, never the target's own host, is what the handler checks.
+ */
+function targetPath(target: string): string | null {
+  if (target.startsWith("/")) return target;
+  if (!/^https?:\/\//i.test(target)) return null;
+  try {
+    const url = new URL(target);
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The request as the handler reads it, or null when it cannot be read. */
+function toRequest(incoming: IncomingMessage, port: number): Request | null {
+  const path = targetPath(incoming.url ?? "/");
+  if (path === null) return null;
+  try {
+    return new Request(`http://127.0.0.1:${port}${path}`, {
+      // The handler only asks whether this is a GET, and `Request` refuses to
+      // carry some methods (TRACE), so every other method travels as one.
+      method: incoming.method === "GET" ? "GET" : "POST",
+      headers: new Headers(
+        incoming.headers as Record<string, string | string[]>,
+      ),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export interface ServerOptions {
   readonly loaded: LoadedTracker;
   readonly repository: string;
@@ -113,20 +147,20 @@ export function startServer(options: ServerOptions): Promise<Server> {
   let port = 0;
   let handler: ((request: Request) => Response) | undefined;
   const server = createServer((request, response) => {
-    const webRequest = new Request(
-      `http://127.0.0.1:${port}${request.url ?? "/"}`,
-      {
-        method: request.method ?? "GET",
-        headers: new Headers(
-          request.headers as Record<string, string | string[]>,
-        ),
-      },
-    );
+    const webRequest = toRequest(request, port);
     const current = handler;
-    const webResponse =
-      current === undefined
-        ? plain(503, "Server is starting")
-        : current(webRequest);
+    let webResponse: Response;
+    if (current === undefined) {
+      webResponse = plain(503, "Server is starting");
+    } else if (webRequest === null) {
+      webResponse = plain(400, "Bad request");
+    } else {
+      try {
+        webResponse = current(webRequest);
+      } catch {
+        webResponse = plain(400, "Bad request");
+      }
+    }
     const headers: Record<string, string> = {};
     webResponse.headers.forEach((value, key) => {
       headers[key] = value;
