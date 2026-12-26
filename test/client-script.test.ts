@@ -1,11 +1,11 @@
 import { expect, test } from "vitest";
 
 import type { CurrentRelease } from "../src/application/current-release.ts";
-import { buildIssueRows } from "../src/application/issues.ts";
-import type { LoadedRecord } from "../src/application/load-tracker.ts";
-import { buildOverview } from "../src/application/overview.ts";
 import { clientScript, renderPage } from "../src/server/render.ts";
 import { noDecisions } from "./helpers/decisions.ts";
+import { buildIssueRows } from "./helpers/old-issues.ts";
+import type { LoadedRecord } from "./helpers/old-load-tracker.ts";
+import { buildOverview } from "./helpers/old-overview.ts";
 import { noPlanner } from "./helpers/planner.ts";
 import { record } from "./helpers/records.ts";
 

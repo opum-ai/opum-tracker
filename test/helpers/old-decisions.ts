@@ -1,25 +1,23 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import {
-  decodeRecordBytes,
-  TrackerRecordError,
-} from "../adapters/records/codec.ts";
+import { TrackerRecordError } from "../../src/adapters/records/codec.ts";
 import {
   type DecisionRecord,
   decisionRecordSchema,
-} from "../domain/decision-record.ts";
+} from "../../src/domain/decision-record.ts";
 import {
   QUESTION_FILE_PATTERN,
   type QuestionRecord,
   questionRecordSchema,
   questionSequence,
-} from "../domain/question-record.ts";
+} from "../../src/domain/question-record.ts";
 import {
   checkRecordVersion,
   UnknownRecordVersionError,
-} from "../domain/record-version.ts";
-import type { LoadedRecord } from "./load-tracker.ts";
+} from "../../src/domain/record-version.ts";
+import { decodeRecordBytes } from "./old-codec.ts";
+import type { LoadedRecord } from "./old-load-tracker.ts";
 
 /**
  * OTRK-4, ruling 2 (opum-doc on the operator's behalf, 2026-12-11):

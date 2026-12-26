@@ -1,10 +1,10 @@
-import type { TaskRecord } from "../domain/task-record.ts";
-import type { LoadedRecord, TaskLocation } from "./load-tracker.ts";
+import type { TaskRecord } from "../../src/domain/task-record.ts";
+import type { LoadedRecord, TaskLocation } from "./old-load-tracker.ts";
 import {
   criteriaProgress,
   type CriteriaProgress,
   isTerminalStatus,
-} from "./overview.ts";
+} from "./old-overview.ts";
 
 export type StatusFilter = "open" | "To Do" | "In Progress" | "Done" | "all";
 

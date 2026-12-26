@@ -1,12 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { CurrentRelease } from "../application/current-release.ts";
-import type { LoadedDecisions } from "../application/decisions.ts";
-import type { LoadedPlanner } from "../application/planner.ts";
-import { buildIssueRows } from "../application/issues.ts";
-import type { LoadedTracker } from "../application/load-tracker.ts";
-import { buildOverview } from "../application/overview.ts";
+import type { Live } from "../data/live.ts";
+import type { TrackerJson } from "../model/json.ts";
+import { handleApi } from "./api.ts";
 import { inlineScriptHash, renderPage } from "./render.ts";
 
 const NOSNIFF = { "x-content-type-options": "nosniff" } as const;
@@ -32,12 +29,9 @@ function hostAllowed(request: Request, port: number): boolean {
 }
 
 export interface HandlerOptions {
-  readonly loaded: LoadedTracker;
-  readonly repository: string;
+  /** What `--json` prints: the page shows the same, as read at the start. */
+  readonly data: TrackerJson;
   readonly port: number;
-  readonly release: CurrentRelease;
-  readonly decisions: LoadedDecisions;
-  readonly planner: LoadedPlanner;
 }
 
 /**
@@ -48,13 +42,13 @@ export interface HandlerOptions {
 export function createHandler(
   options: HandlerOptions,
 ): (request: Request) => Response {
-  const { loaded, repository, port } = options;
+  const { data, port } = options;
   const html = renderPage({
-    overview: buildOverview(loaded, repository),
-    issues: buildIssueRows(loaded.records),
-    release: options.release,
-    decisions: options.decisions,
-    planner: options.planner,
+    overview: data.overview,
+    issues: data.issues,
+    release: data.release,
+    decisions: data.decisions,
+    planner: data.planner,
   });
   const contentSecurityPolicy = [
     "default-src 'none'",
@@ -129,11 +123,9 @@ function toRequest(incoming: IncomingMessage, port: number): Request | null {
 }
 
 export interface ServerOptions {
-  readonly loaded: LoadedTracker;
-  readonly repository: string;
-  readonly release: CurrentRelease;
-  readonly decisions: LoadedDecisions;
-  readonly planner: LoadedPlanner;
+  readonly data: TrackerJson;
+  /** What `/api/view` and `/api/changes` answer from; without it, neither. */
+  readonly live?: Live;
   /** 0 (the default) asks the OS for a free port. */
   readonly port?: number;
 }
@@ -154,9 +146,21 @@ export function startServer(options: ServerOptions): Promise<Server> {
   // cannot arrive before that callback ran.
   let port = 0;
   let handler: ((request: Request) => Response) | undefined;
+  let lastServerError = "";
   const server = createServer((request, response) => {
     const webRequest = toRequest(request, port);
     const current = handler;
+    // The addresses under /api/ answer for themselves, after the same Host
+    // check as the page; a request that fails it gets the page's answer.
+    if (
+      options.live !== undefined &&
+      current !== undefined &&
+      webRequest !== null &&
+      hostLines(request.rawHeaders) <= 1 &&
+      hostAllowed(webRequest, port) &&
+      handleApi(request, response, options.live)
+    )
+      return;
     let webResponse: Response;
     if (current === undefined) {
       webResponse = plain(503, "Server is starting");
@@ -195,22 +199,18 @@ export function startServer(options: ServerOptions): Promise<Server> {
     server.listen(options.port ?? 0, "127.0.0.1", () => {
       server.off("error", reject);
       // A failed accept is reported here. Without a handler it would end the
-      // program, and the server can go on serving.
+      // program, and the server can go on serving. The same text prints once,
+      // so a repeated error does not repeat its line.
       server.on("error", (error) => {
-        console.error(
-          `opum-tracker: the server reported an error: ${error.message}`,
-        );
+        const line = `opum-tracker: the server reported an error: ${error.message}`;
+        if (line !== lastServerError) {
+          lastServerError = line;
+          console.error(line);
+        }
       });
       const address = server.address() as AddressInfo;
       port = address.port;
-      handler = createHandler({
-        loaded: options.loaded,
-        repository: options.repository,
-        port,
-        release: options.release,
-        decisions: options.decisions,
-        planner: options.planner,
-      });
+      handler = createHandler({ data: options.data, port });
       resolvePromise({
         url: new URL(`http://127.0.0.1:${port}/`),
         port,

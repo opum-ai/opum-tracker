@@ -19,18 +19,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { readCurrentRelease } from "../src/application/current-release.ts";
 import {
   findProgram,
   planStart,
-  projectFolder,
   startRefusal,
+  startRuleProject,
   type StartOptions,
   type StartPlan,
 } from "../src/data/start-program.ts";
+import { readRelease } from "./helpers/release.ts";
 
 const NAMES = [
   "git",
@@ -126,7 +126,7 @@ function markerLines(marker: string): readonly string[] {
     .filter((line) => line !== "");
 }
 
-test("fakes in the project never start, for each PATH entry of test 20", () => {
+test("fakes in the project never start, for each PATH entry of test 20", async () => {
   const work = scene();
   const entries: readonly (readonly string[])[] = [
     // An empty entry means the current folder; the fake sits at the root.
@@ -146,12 +146,12 @@ test("fakes in the project never start, for each PATH entry of test 20", () => {
     const env = { PATH: pathWith(kind), HOME: work.home };
     for (const name of NAMES) {
       expect(
-        findProgram(name, { ...baseOptions(work), env }),
+        await findProgram(name, { ...baseOptions(work), env }),
         `${name} via ${JSON.stringify(kind)}`,
       ).toBeNull();
       let thrown: unknown;
       try {
-        planStart(name, ["arg"], { ...baseOptions(work), env });
+        await planStart(name, ["arg"], { ...baseOptions(work), env });
       } catch (error) {
         thrown = error;
       }
@@ -166,11 +166,11 @@ test("fakes in the project never start, for each PATH entry of test 20", () => {
   }
 });
 
-test("the project folder itself on PATH is not a hit", () => {
+test("the project folder itself on PATH is not a hit", async () => {
   const work = scene();
   const env = { PATH: pathWith([work.project]), HOME: work.home };
   for (const name of NAMES) {
-    expect(findProgram(name, { ...baseOptions(work), env })).toBeNull();
+    expect(await findProgram(name, { ...baseOptions(work), env })).toBeNull();
   }
 });
 
@@ -178,12 +178,12 @@ test("the project folder itself on PATH is not a hit", () => {
 // in the CI start-file job (scripts/prove-start-file.mjs) with real programs.
 test.skipIf(process.platform === "win32")(
   "positive control: the same fakes outside the project do start, and their arguments arrive whole",
-  () => {
+  async () => {
     const work = scene();
     const env = { PATH: work.outside, HOME: work.home };
     const args = ["--root", "a folder with spaces", 'quote"amp&percent%', ""];
     for (const name of NAMES) {
-      const plan = planStart(name, args, { ...baseOptions(work), env });
+      const plan = await planStart(name, args, { ...baseOptions(work), env });
       expect(plan.argv[0]).toBe(process.execPath);
       expect(plan.argv[1]).toBe(realpathSync.native(join(work.outside, name)));
       const result = runPlan(plan);
@@ -197,7 +197,7 @@ test.skipIf(process.platform === "win32")(
 
 test.skipIf(process.platform === "win32")(
   "a link in a folder outside the project to a program inside it is not started",
-  () => {
+  async () => {
     const work = scene();
     const linked = join(work.root, "linked");
     mkdirSync(linked);
@@ -206,15 +206,15 @@ test.skipIf(process.platform === "win32")(
     }
     const options = { ...baseOptions(work), env: { PATH: linked } };
     for (const name of NAMES) {
-      expect(findProgram(name, options), name).toBeNull();
-      expect(() => planStart(name, [], options)).toThrow(/not found/);
+      expect(await findProgram(name, options), name).toBeNull();
+      await expect(planStart(name, [], options)).rejects.toThrow(/not found/);
     }
   },
 );
 
 test.skipIf(process.platform === "win32")(
   "on Windows a command file that names a Node file leading into the project starts nothing",
-  () => {
+  async () => {
     const work = scene();
     const dir = tempDir("otrk18-win-");
     writeFileSync(
@@ -225,7 +225,7 @@ test.skipIf(process.platform === "win32")(
     symlinkSync(join(work.project, "entry.js"), join(dir, "fake.js"));
     let thrown: unknown;
     try {
-      planStart("fake", [], {
+      await planStart("fake", [], {
         platform: "win32",
         project: work.project,
         startFolder: work.project,
@@ -240,7 +240,7 @@ test.skipIf(process.platform === "win32")(
 
 test.skipIf(process.platform === "win32")(
   "a Node program is started by the Node that runs Tracker: another node first on PATH is not used, and none is needed",
-  () => {
+  async () => {
     const work = scene();
     const other = join(work.root, "other");
     const programs = join(work.root, "programs");
@@ -261,7 +261,7 @@ test.skipIf(process.platform === "win32")(
     for (const path of [pathWith([other, programs]), programs]) {
       for (const name of ["by-env", "by-path"]) {
         rmSync(marker, { force: true });
-        const plan = planStart(name, [], {
+        const plan = await planStart(name, [], {
           ...baseOptions(work),
           env: { PATH: path },
         });
@@ -284,7 +284,7 @@ function diskIgnoresCase(): boolean {
 
 test.skipIf(!diskIgnoresCase())(
   "upper and lower case: another spelling of the project is the project (skipped when the disk tells case apart)",
-  () => {
+  async () => {
     const work = scene();
     const shouting = join(work.root, "PROJECT", "bin");
     for (const [project, entry] of [
@@ -295,7 +295,7 @@ test.skipIf(!diskIgnoresCase())(
         const file = process.platform === "win32" ? `${name}.EXE` : name;
         writeFake(join(work.project, "bin"), file, work.markers[name] ?? "");
         expect(
-          findProgram(name, {
+          await findProgram(name, {
             project,
             startFolder: project,
             env: { PATH: entry },
@@ -329,7 +329,7 @@ async function readReleaseWith(path: string, folder: string): Promise<void> {
   const before = process.env.PATH;
   process.env.PATH = path;
   try {
-    await readCurrentRelease(folder, { warn: () => {} });
+    await readRelease(folder, { warn: () => {} });
   } finally {
     process.env.PATH = before;
   }
@@ -388,23 +388,94 @@ const HOME_CASES = (["home", "above"] as const).flatMap((where) =>
 
 test.skipIf(process.platform === "win32").each(HOME_CASES)(
   "a .git in the $where folder (as a $dotGit) is not the project: a program in home/bin starts, one in the start folder does not",
-  ({ where, dotGit }) => {
+  async ({ where, dotGit }) => {
     const work = homeScene();
     writeDotGit(where === "home" ? work.home : work.above, dotGit);
     const options = {
-      project: projectFolder(work.start, work.home),
+      project: await startRuleProject(work.start, work.home),
       startFolder: work.start,
       env: { PATH: pathWith([work.inStart, work.inHome]) },
     };
-    expect(runPlan(planStart("git", [], options)).status).toBe(0);
+    expect(runPlan(await planStart("git", [], options)).status).toBe(0);
     expect(markerLines(work.homeMarker).length).toBe(1);
     expect(markerLines(work.startMarker)).toEqual([]);
   },
 );
 
+/** A home folder with a git below it in .nvm/bin, one directly in it and one
+ * in its node_modules/.bin, which is a link as npm makes it; and links from
+ * folders below home to the last two. */
+function homeStartScene() {
+  const above = tempDir("otrk18-at-home-");
+  const home = join(above, "home");
+  const below = join(home, ".nvm", "bin");
+  const dotBin = join(home, "node_modules", ".bin");
+  const toDirect = join(home, "tools", "direct");
+  const toDotBin = join(home, "tools", "dot-bin");
+  const belowMarker = join(above, "started-below-git.txt");
+  const refusedMarker = join(above, "started-refused-git.txt");
+  writeFake(below, "git", belowMarker);
+  writeFake(home, "git", refusedMarker);
+  writeFake(join(home, "node_modules", "made-up"), "git", refusedMarker);
+  for (const folder of [dotBin, toDirect, toDotBin])
+    mkdirSync(folder, { recursive: true });
+  symlinkSync(join("..", "made-up", "git"), join(dotBin, "git"));
+  symlinkSync(join(home, "git"), join(toDirect, "git"));
+  symlinkSync(join(dotBin, "git"), join(toDotBin, "git"));
+  const entries = { home, dotBin, toDirect, toDotBin };
+  return { above, home, below, entries, belowMarker, refusedMarker };
+}
+
+const AT_HOME_CASES = [
+  { title: "directly in home", entry: "home" },
+  { title: "in home/node_modules/.bin", entry: "dotBin" },
+  { title: "behind a link to one directly in home", entry: "toDirect" },
+  { title: "behind a link to home/node_modules/.bin", entry: "toDotBin" },
+] as const;
+
+const AT_HOME = AT_HOME_CASES.flatMap((found) =>
+  [false, true].map((dotGit) => ({ ...found, dotGit })),
+);
+
+test.skipIf(process.platform === "win32").each(AT_HOME)(
+  "started in home (.git: $dotGit): a git $title does not start, the next one on PATH does",
+  async ({ entry, dotGit }) => {
+    const work = homeStartScene();
+    if (dotGit) writeDotGit(work.home, "folder");
+    const project = await startRuleProject(work.home, work.home);
+    expect(project).toBeNull();
+    const options = {
+      project,
+      startFolder: work.home,
+      env: { PATH: pathWith([work.entries[entry], work.below]) },
+    };
+    expect(await findProgram("git", options)).toBe(join(work.below, "git"));
+    expect(runPlan(await planStart("git", [], options)).status).toBe(0);
+    expect(markerLines(work.belowMarker).length).toBe(1);
+    expect(markerLines(work.refusedMarker)).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32").each([false, true])(
+  "started above home (.git: %s): a git directly there does not start, one below home does",
+  async (dotGit) => {
+    const work = homeStartScene();
+    if (dotGit) writeDotGit(work.above, "folder");
+    writeFake(work.above, "git", join(work.above, "started-above-git.txt"));
+    const project = await startRuleProject(work.above, work.home);
+    expect(project).toBeNull();
+    const options = {
+      project,
+      startFolder: work.above,
+      env: { PATH: pathWith([work.above, work.below]) },
+    };
+    expect(await findProgram("git", options)).toBe(join(work.below, "git"));
+  },
+);
+
 test.skipIf(process.platform === "win32").each(["folder", "file"] as const)(
   "a repository below home stays the project when home and the folder above it have .git too (.git as a %s)",
-  (dotGit) => {
+  async (dotGit) => {
     const work = homeScene();
     writeDotGit(work.above, "folder");
     writeDotGit(work.home, "folder");
@@ -414,29 +485,29 @@ test.skipIf(process.platform === "win32").each(["folder", "file"] as const)(
     const topMarker = join(work.above, "started-top-git.txt");
     writeFake(top, "git", topMarker);
     const options = {
-      project: projectFolder(work.start, work.home),
+      project: await startRuleProject(work.start, work.home),
       startFolder: work.start,
       env: { PATH: pathWith([top, work.inHome]) },
     };
-    expect(runPlan(planStart("git", [], options)).status).toBe(0);
+    expect(runPlan(await planStart("git", [], options)).status).toBe(0);
     expect(markerLines(topMarker)).toEqual([]);
     expect(markerLines(work.homeMarker).length).toBe(1);
   },
 );
 
-test("the home folder is compared by its real path, and one that does not exist sets no limit", () => {
+test("the home folder is compared by its real path, and one that does not exist sets no limit", async () => {
   const work = homeScene();
   writeDotGit(work.home, "folder");
   const link = join(work.above, "home-link");
   // A junction needs no special right on Windows; elsewhere the type is unused.
   symlinkSync(work.home, link, "junction");
-  expect(projectFolder(work.start, link)).toBe(work.start);
+  expect(await startRuleProject(work.start, link)).toBe(work.start);
   if (diskIgnoresCase()) {
-    expect(projectFolder(work.start, join(work.above, "HOME"))).toBe(
+    expect(await startRuleProject(work.start, join(work.above, "HOME"))).toBe(
       work.start,
     );
   }
-  expect(projectFolder(work.start, join(work.above, "missing"))).toBe(
+  expect(await startRuleProject(work.start, join(work.above, "missing"))).toBe(
     realpathSync.native(work.home),
   );
 });
@@ -445,8 +516,8 @@ test("without a home argument the home folder of the process counts", () => {
   const work = homeScene();
   writeDotGit(work.home, "folder");
   const built = pathToFileURL(resolve("dist/data/start-program.js")).href;
-  const script = `const { projectFolder } = await import(${JSON.stringify(built)});
-process.stdout.write(projectFolder(${JSON.stringify(work.start)}));`;
+  const script = `const { startRuleProject } = await import(${JSON.stringify(built)});
+process.stdout.write(await startRuleProject(${JSON.stringify(work.start)}));`;
   const result = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", script],
@@ -460,7 +531,7 @@ process.stdout.write(projectFolder(${JSON.stringify(work.start)}));`;
   expect(result.stdout).toBe(work.start);
 });
 
-test("a relative folder and an empty entry never count even when the fakes sit in the current folder", () => {
+test("a relative folder and an empty entry never count even when the fakes sit in the current folder", async () => {
   const work = scene();
   const before = process.cwd();
   process.chdir(work.project);
@@ -468,7 +539,9 @@ test("a relative folder and an empty entry never count even when the fakes sit i
     for (const entry of ["", ".", "bin"]) {
       const env = { PATH: pathWith([entry]), HOME: work.home };
       for (const name of NAMES) {
-        expect(findProgram(name, { ...baseOptions(work), env })).toBeNull();
+        expect(
+          await findProgram(name, { ...baseOptions(work), env }),
+        ).toBeNull();
       }
     }
   } finally {
@@ -476,7 +549,7 @@ test("a relative folder and an empty entry never count even when the fakes sit i
   }
 });
 
-test("the started program gets the same cleaned PATH and no current-folder lookup", () => {
+test("the started program gets the same cleaned PATH and no current-folder lookup", async () => {
   const work = scene();
   const missing = join(work.root, "does-not-exist");
   const env = {
@@ -493,7 +566,7 @@ test("the started program gets the same cleaned PATH and no current-folder looku
     ].join(delimiter),
     HOME: work.home,
   };
-  const plan = planStart("git", [], { ...baseOptions(work), env });
+  const plan = await planStart("git", [], { ...baseOptions(work), env });
   expect(plan.env.PATH).toBe(
     [work.outside, dirname(process.execPath)].join(delimiter),
   );
@@ -501,12 +574,12 @@ test("the started program gets the same cleaned PATH and no current-folder looku
   expect(plan.env.HOME).toBe(work.home);
 });
 
-test("a command that is a path is refused: the tracker looks up names only", () => {
+test("a command that is a path is refused: the tracker looks up names only", async () => {
   const work = scene();
   for (const command of ["./git", join(work.outside, "git"), "bin\\git"]) {
     let thrown: unknown;
     try {
-      planStart(command, [], {
+      await planStart(command, [], {
         ...baseOptions(work),
         env: { PATH: work.outside },
       });
@@ -521,7 +594,7 @@ test("a command that is a path is refused: the tracker looks up names only", () 
 // probe appends the PATHEXT extensions it narrowed (uppercase .EXE, .CMD,
 // .BAT), and a case-sensitive file system must find that exact name. Windows
 // itself ignores case, so the same spelling is the one a real probe uses.
-test("on Windows a command file is read for the Node program behind it, which Tracker's own Node starts", () => {
+test("on Windows a command file is read for the Node program behind it, which Tracker's own Node starts", async () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
   const fakeNode = join(dir, "node.exe");
@@ -533,7 +606,7 @@ test("on Windows a command file is read for the Node program behind it, which Tr
   );
   writeFileSync(join(dir, "fake.js"), "export {};\n");
   const trackerNode = join(dir, "tracker-node", "node.exe");
-  const plan = planStart("fake", ['a&b%c"d'], {
+  const plan = await planStart("fake", ['a&b%c"d'], {
     platform: "win32",
     project: work.project,
     startFolder: work.project,
@@ -546,13 +619,13 @@ test("on Windows a command file is read for the Node program behind it, which Tr
   expect(plan.argv[2]).toBe('a&b%c"d');
 });
 
-test("on Windows a command file without a Node program behind it starts nothing", () => {
+test("on Windows a command file without a Node program behind it starts nothing", async () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
   writeFileSync(join(dir, "fake.CMD"), "@ECHO off\r\necho hello\r\n");
   let thrown: unknown;
   try {
-    planStart("fake", [], {
+    await planStart("fake", [], {
       platform: "win32",
       project: work.project,
       startFolder: work.project,
@@ -567,7 +640,100 @@ test("on Windows a command file without a Node program behind it starts nothing"
   expect(refusal).toContain("fake.CMD");
 });
 
-test("on Windows a program that is not a Node program is started only as an .exe", () => {
+/** A command file that only names a second one, as yarn's global one does. */
+function writeForward(file: string, next: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `@ECHO off\r\n"%~dp0\\${next}" %*\r\n`);
+}
+
+/** A command file in npm's shape, and the Node file it names. */
+function writeNodeCommand(file: string, entry: string): string {
+  const script = join(dirname(file), ...entry.split("\\"));
+  mkdirSync(dirname(script), { recursive: true });
+  writeFileSync(script, "export {};\n");
+  writeFileSync(file, `@ECHO off\r\nnode  "%dp0%\\${entry}" %*\r\n`);
+  return script;
+}
+
+/** Started in an injected home folder on Windows, with home/tools on PATH. */
+async function windowsHomeScene() {
+  const home = realpathSync.native(tempDir("otrk18-win-home-"));
+  const tools = join(home, "tools");
+  mkdirSync(tools);
+  const options: StartOptions = {
+    platform: "win32",
+    project: await startRuleProject(home, home),
+    startFolder: home,
+    env: { Path: tools, PATHEXT: ".CMD;.EXE" },
+  };
+  return { home, tools, options };
+}
+
+async function refusalOf(options: StartOptions): Promise<string | null> {
+  try {
+    await planStart("opum-tasks", [], options);
+  } catch (error) {
+    return startRefusal(error);
+  }
+  return null;
+}
+
+test("on Windows, started in home, a command file that leads to one in home's node_modules/.bin starts nothing", async () => {
+  const { home, tools, options } = await windowsHomeScene();
+  writeForward(
+    join(tools, "opum-tasks.CMD"),
+    "..\\node_modules\\.bin\\opum-tasks.cmd",
+  );
+  const bin = join(home, "node_modules", ".bin");
+  mkdirSync(bin, { recursive: true });
+  writeNodeCommand(join(bin, "opum-tasks.cmd"), "..\\@opum-ai\\tasks\\cli.js");
+  expect(await refusalOf(options)).toContain("Nothing was started");
+});
+
+test("on Windows, started in home, a command file that leads to one directly in home starts nothing", async () => {
+  const { home, tools, options } = await windowsHomeScene();
+  writeForward(join(tools, "opum-tasks.CMD"), "..\\opum-tasks.cmd");
+  writeNodeCommand(join(home, "opum-tasks.cmd"), "below\\cli.js");
+  expect(await refusalOf(options)).toContain("Nothing was started");
+});
+
+test("on Windows, started in home, a chain of command files below home starts", async () => {
+  const { home, tools, options } = await windowsHomeScene();
+  writeForward(
+    join(tools, "opum-tasks.CMD"),
+    "..\\global\\node_modules\\.bin\\opum-tasks.cmd",
+  );
+  const bin = join(home, "global", "node_modules", ".bin");
+  mkdirSync(bin, { recursive: true });
+  const script = writeNodeCommand(
+    join(bin, "opum-tasks.cmd"),
+    "..\\package\\cli.js",
+  );
+  const plan = await planStart("opum-tasks", [], options);
+  expect(plan.argv[1]).toBe(script);
+});
+
+test("on Windows a command file in the project on the way starts nothing, though the Node file is outside", async () => {
+  const work = scene();
+  const outside = join(work.root, "windows");
+  // outside\opum-tasks.CMD -> project\opum-tasks.cmd -> outside\cli.js
+  writeForward(join(outside, "opum-tasks.CMD"), "..\\project\\opum-tasks.cmd");
+  writeFileSync(
+    join(work.project, "opum-tasks.cmd"),
+    `@ECHO off\r\nnode  "%dp0%\\..\\windows\\cli.js" %*\r\n`,
+  );
+  writeFileSync(join(outside, "cli.js"), "export {};\n");
+  expect(
+    await refusalOf({
+      platform: "win32",
+      project: work.project,
+      startFolder: work.project,
+      env: { Path: outside, PATHEXT: ".CMD;.EXE" },
+    }),
+  ).toContain("Nothing was started");
+});
+
+test("on Windows a program that is not a Node program is started only as an .exe", async () => {
   const work = scene();
   const dir = tempDir("otrk18-win-");
   writeFileSync(join(dir, "tool.EXE"), "");
@@ -580,19 +746,21 @@ test("on Windows a program that is not a Node program is started only as an .exe
     env: { Path: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
   };
   // The candidate carries the PATHEXT spelling, as it would on Windows.
-  expect(findProgram("tool", options)).toBe(join(dir, "tool.EXE"));
-  const plan = planStart("tool", [], options);
+  expect(await findProgram("tool", options)).toBe(join(dir, "tool.EXE"));
+  const plan = await planStart("tool", [], options);
   expect(plan.argv[0]).toBe(join(dir, "tool.EXE"));
   // The .COM and the extensionless file are never a hit, whatever PATHEXT says.
-  expect(findProgram("other", options)).toBeNull();
+  expect(await findProgram("other", options)).toBeNull();
   const env = { ...options.env, PATHEXT: ".COM" };
   writeFileSync(join(dir, "only.EXE"), "");
   // A PATHEXT without .exe still finds the .exe: it is the one extension the
   // tracker starts, whatever PATHEXT lists.
-  expect(findProgram("only", { ...options, env })).toBe(join(dir, "only.EXE"));
+  expect(await findProgram("only", { ...options, env })).toBe(
+    join(dir, "only.EXE"),
+  );
 });
 
-test("on Windows the cleaned PATH keeps only absolute folders outside the project", () => {
+test("on Windows the cleaned PATH keeps only absolute folders outside the project", async () => {
   const work = scene();
   writeFake(work.outside, "git.EXE", join(work.root, "started-win-git.txt"));
   const dir = tempDir("otrk18-win-");
@@ -605,7 +773,7 @@ test("on Windows the cleaned PATH keeps only absolute folders outside the projec
     ].join(";"),
     HOME: work.home,
   };
-  const plan = planStart("git", [], {
+  const plan = await planStart("git", [], {
     platform: "win32",
     project: work.project,
     startFolder: work.project,
@@ -634,8 +802,8 @@ function aboveScene() {
   writeFake(bin, "git", binMarker);
   writeFake(plain, "git", plainMarker);
   symlinkSync(bin, link, "junction");
-  const options = (path: readonly string[]): StartOptions => ({
-    project: projectFolder(start, join(above, "no-home")),
+  const options = async (path: readonly string[]): Promise<StartOptions> => ({
+    project: await startRuleProject(start, join(above, "no-home")),
     startFolder: start,
     env: { PATH: pathWith(path) },
   });
@@ -660,12 +828,16 @@ const ABOVE_CASES = [
 
 test.skipIf(process.platform === "win32").each(ABOVE_CASES)(
   "a git in the node_modules/.bin of a folder above does not start ($title), one in its bin folder does",
-  ({ dotGit, through }) => {
+  async ({ dotGit, through }) => {
     const work = aboveScene();
     if (dotGit) writeDotGit(work.repository, "folder");
     const entry = work[through];
-    expect(findProgram("git", work.options([entry]))).toBeNull();
-    const plan = planStart("git", [], work.options([entry, work.plain]));
+    expect(await findProgram("git", await work.options([entry]))).toBeNull();
+    const plan = await planStart(
+      "git",
+      [],
+      await work.options([entry, work.plain]),
+    );
     expect(plan.env.PATH).toBe(work.plain);
     expect(runPlan(plan).status).toBe(0);
     expect(markerLines(work.plainMarker).length).toBe(1);
@@ -675,7 +847,7 @@ test.skipIf(process.platform === "win32").each(ABOVE_CASES)(
 
 test.skipIf(process.platform === "win32")(
   "a node_modules/.bin between the start folder and the top of its repository does not count, also as a link that leads outside",
-  () => {
+  async () => {
     const work = aboveScene();
     writeDotGit(work.repository, "folder");
     const inRepository = join(work.repository, "node_modules");
@@ -684,10 +856,10 @@ test.skipIf(process.platform === "win32")(
     mkdirSync(inRepository);
     writeFake(target, "git", work.binMarker);
     symlinkSync(target, linkedBin);
-    const plan = planStart(
+    const plan = await planStart(
       "git",
       [],
-      work.options([linkedBin, target, work.plain]),
+      await work.options([linkedBin, target, work.plain]),
     );
     expect(plan.env.PATH).toBe(work.plain);
     expect(plan.argv[1]).toBe(realpathSync.native(join(work.plain, "git")));
@@ -696,18 +868,18 @@ test.skipIf(process.platform === "win32")(
 
 test.skipIf(process.platform === "win32")(
   "a link in an outside folder to a file that lies in a node_modules/.bin above is not started",
-  () => {
+  async () => {
     const work = aboveScene();
     const linked = join(work.outside, "linked");
     mkdirSync(linked);
     symlinkSync(join(work.bin, "git"), join(linked, "git"));
-    expect(findProgram("git", work.options([linked]))).toBeNull();
+    expect(await findProgram("git", await work.options([linked]))).toBeNull();
   },
 );
 
 test.skipIf(process.platform === "win32")(
   "a global installation starts: an outside folder's own link to a file in a node_modules above",
-  () => {
+  async () => {
     const work = aboveScene();
     const marker = join(work.above, "started-global-git.txt");
     const installed = writeFake(
@@ -718,7 +890,11 @@ test.skipIf(process.platform === "win32")(
     const global = join(work.outside, "global");
     mkdirSync(global);
     symlinkSync(installed, join(global, "git"));
-    const plan = planStart("git", [], work.options([work.bin, global]));
+    const plan = await planStart(
+      "git",
+      [],
+      await work.options([work.bin, global]),
+    );
     expect(plan.env.PATH).toBe(global);
     expect(plan.argv[1]).toBe(realpathSync.native(installed));
     expect(runPlan(plan).status).toBe(0);
@@ -727,11 +903,265 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+/** A project below `above` with a start folder in it, and a good git in a
+ * folder that stands later on PATH. */
+function linkScene() {
+  const above = tempDir("otrk18-way-");
+  const project = join(above, "project");
+  const start = join(project, "app");
+  const elsewhere = join(above, "elsewhere");
+  const good = join(above, "good");
+  const goodMarker = join(above, "started-good-git.txt");
+  const refusedMarker = join(above, "started-refused-git.txt");
+  mkdirSync(start, { recursive: true });
+  mkdirSync(elsewhere);
+  writeDotGit(project, "folder");
+  writeFake(good, "git", goodMarker);
+  const target = writeFake(join(above, "package"), "git", refusedMarker);
+  return { above, project, start, elsewhere, good, target, refusedMarker };
+}
+
+const ON_THE_WAY = [
+  {
+    title: "an entry of the start folder's node_modules/.bin",
+    middle: ["project", "app", "node_modules", ".bin"],
+  },
+  {
+    title: "an entry of a node_modules/.bin above",
+    middle: ["node_modules", ".bin"],
+  },
+  { title: "a folder in the project", middle: ["project", "tools"] },
+] as const;
+
+test.skipIf(process.platform === "win32").each(ON_THE_WAY)(
+  "with a project, a link that leads through $title is not started, the next git on PATH is",
+  async ({ middle }) => {
+    const work = linkScene();
+    const folder = join(work.above, ...middle);
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(work.target, join(folder, "git"));
+    symlinkSync(join(folder, "git"), join(work.elsewhere, "git"));
+    const options = {
+      project: await startRuleProject(work.start, join(work.above, "no-home")),
+      startFolder: work.start,
+      env: { PATH: pathWith([work.elsewhere, work.good]) },
+    };
+    expect(await findProgram("git", options)).toBe(join(work.good, "git"));
+    expect(runPlan(await planStart("git", [], options)).status).toBe(0);
+    expect(markerLines(work.refusedMarker)).toEqual([]);
+  },
+);
+
+type LinkScene = ReturnType<typeof linkScene>;
+
+/** A link to a folder; a junction needs no special right on Windows. */
+function linkFolder(target: string, link: string): void {
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(target, link, "junction");
+}
+
+/** Routes through a linked folder. Each returns the PATH folder that must not
+ * count; the program behind it lies outside the project. */
+const LINKED_FOLDERS = [
+  {
+    title: "a linked folder in the project (project/tools -> ../package)",
+    set: (work: LinkScene) => {
+      linkFolder(dirname(work.target), join(work.project, "tools"));
+      symlinkSync(
+        join(work.project, "tools", "git"),
+        join(work.elsewhere, "git"),
+      );
+      return work.elsewhere;
+    },
+  },
+  {
+    title: "a linked package folder in the project's node_modules",
+    set: (work: LinkScene) => {
+      const linked = join(work.project, "node_modules", "pkg");
+      linkFolder(dirname(work.target), linked);
+      symlinkSync(join(linked, "git"), join(work.elsewhere, "git"));
+      return work.elsewhere;
+    },
+  },
+  {
+    title: "project/tools itself on PATH",
+    set: (work: LinkScene) => {
+      linkFolder(dirname(work.target), join(work.project, "tools"));
+      return join(work.project, "tools");
+    },
+  },
+  {
+    title: "a target with .. after a linked folder",
+    set: (work: LinkScene) => {
+      mkdirSync(join(work.project, "tools"));
+      symlinkSync(work.target, join(work.project, "tools", "git"));
+      linkFolder(work.start, join(work.elsewhere, "dirlink"));
+      // Not join(): it would remove the ".." as text.
+      symlinkSync("dirlink/../tools/git", join(work.elsewhere, "git"));
+      return work.elsewhere;
+    },
+  },
+] as const;
+
+test.skipIf(process.platform === "win32").each(LINKED_FOLDERS)(
+  "$title does not start, the next git on PATH does",
+  async ({ set }) => {
+    const work = linkScene();
+    const first = set(work);
+    const options = {
+      project: await startRuleProject(work.start, join(work.above, "no-home")),
+      startFolder: work.start,
+      env: { PATH: pathWith([first, work.good]) },
+    };
+    // The route resolves: the program is there, and is refused all the same.
+    expect(existsSync(join(first, "git"))).toBe(true);
+    expect(await findProgram("git", options)).toBe(join(work.good, "git"));
+    expect(runPlan(await planStart("git", [], options)).status).toBe(0);
+    expect(markerLines(work.refusedMarker)).toEqual([]);
+  },
+);
+
+// /tmp and /var are links on macOS.
+test.skipIf(process.platform === "win32")(
+  "links of the system on the way, as /tmp on macOS, are no reason to refuse",
+  async () => {
+    const above = mkdtempSync("/tmp/otrk18-tmp-");
+    created.push(above);
+    const marker = join(above, "started-program.txt");
+    const installed = writeFake(join(above, "lib"), "cli", marker);
+    const bin = join(above, "bin");
+    mkdirSync(bin);
+    symlinkSync(installed, join(bin, "opum-tasks"));
+    const work = linkScene();
+    const plan = await planStart("opum-tasks", [], {
+      project: await startRuleProject(work.start, join(work.above, "no-home")),
+      startFolder: work.start,
+      env: { PATH: bin },
+    });
+    expect(runPlan(plan).status).toBe(0);
+    expect(markerLines(marker).length).toBe(1);
+  },
+);
+
+/** How installers lay out a program: the file that runs, the links to it (each
+ * relative, from the PATH folder onwards) and the folder that stands on PATH. */
+const INSTALLATIONS = [
+  {
+    title: "a global npm link",
+    onPath: "prefix/bin",
+    file: "prefix/lib/node_modules/@opum-ai/tasks/bin/cli",
+    links: [
+      ["prefix/bin/opum-tasks", "../lib/node_modules/@opum-ai/tasks/bin/cli"],
+    ],
+  },
+  {
+    title: "nvm below home",
+    onPath: "home/.nvm/versions/node/v22.0.0/bin",
+    file: "home/.nvm/versions/node/v22.0.0/lib/node_modules/@opum-ai/tasks/bin/cli",
+    links: [
+      [
+        "home/.nvm/versions/node/v22.0.0/bin/opum-tasks",
+        "../lib/node_modules/@opum-ai/tasks/bin/cli",
+      ],
+    ],
+  },
+  {
+    title: "Homebrew",
+    onPath: "homebrew/bin",
+    file: "homebrew/Cellar/opum-tasks/1.0.1/libexec/cli",
+    links: [
+      ["homebrew/bin/opum-tasks", "../Cellar/opum-tasks/1.0.1/bin/opum-tasks"],
+      ["homebrew/Cellar/opum-tasks/1.0.1/bin/opum-tasks", "../libexec/cli"],
+    ],
+  },
+  {
+    title: "Volta, a link to its one shim program",
+    onPath: "home/.volta/bin",
+    file: "home/.volta/bin/volta-shim",
+    links: [["home/.volta/bin/opum-tasks", "volta-shim"]],
+  },
+] as const;
+
+/** A project below home, and `file` with the links to it, all below one folder. */
+function installScene(
+  file: string,
+  links: readonly (readonly [string, string])[],
+) {
+  const above = tempDir("otrk18-install-");
+  const project = join(above, "home", "work", "project");
+  const marker = join(above, "started-program.txt");
+  mkdirSync(project, { recursive: true });
+  writeDotGit(project, "folder");
+  writeFake(dirname(join(above, file)), basename(file), marker);
+  for (const [link, to] of links) {
+    mkdirSync(dirname(join(above, link)), { recursive: true });
+    symlinkSync(to, join(above, link));
+  }
+  const options = async (onPath: string): Promise<StartOptions> => ({
+    project: await startRuleProject(project, join(above, "home")),
+    startFolder: project,
+    env: { PATH: join(above, onPath) },
+  });
+  return { above, project, marker, options };
+}
+
+test.skipIf(process.platform === "win32").each(INSTALLATIONS)(
+  "with a project, $title starts",
+  async ({ onPath, file, links }) => {
+    const work = installScene(file, links);
+    const options = await work.options(onPath);
+    expect(options.project).not.toBeNull();
+    const plan = await planStart("opum-tasks", [], options);
+    expect(runPlan(plan).status).toBe(0);
+    expect(markerLines(work.marker).length).toBe(1);
+  },
+);
+
+// pnpm writes a shell script into its global folder, not a link.
+test.skipIf(process.platform === "win32")(
+  "with a project, a pnpm global installation starts",
+  async () => {
+    const work = installScene("home/pnpm/global/5/node_modules/cli", []);
+    const script = join(work.above, "home", "pnpm", "opum-tasks");
+    writeFileSync(
+      script,
+      `#!/bin/sh\nexec "${process.execPath}" "\${0%/*}/global/5/node_modules/cli" "$@"\n`,
+    );
+    chmodSync(script, 0o755);
+    const plan = await planStart(
+      "opum-tasks",
+      [],
+      await work.options("home/pnpm"),
+    );
+    expect(plan.argv[0]).toBe(script);
+    expect(runPlan(plan).status).toBe(0);
+    expect(markerLines(work.marker).length).toBe(1);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a global package that npm link points at the checkout is not started",
+  async () => {
+    const work = installScene("home/work/project/bin/cli", [
+      [
+        "prefix/lib/node_modules/@opum-ai/tasks",
+        "../../../../home/work/project",
+      ],
+      ["prefix/bin/opum-tasks", "../lib/node_modules/@opum-ai/tasks/bin/cli"],
+    ]);
+    // The links resolve: the program is there, and is refused all the same.
+    expect(existsSync(join(work.above, "prefix/bin/opum-tasks"))).toBe(true);
+    expect(
+      await findProgram("opum-tasks", await work.options("prefix/bin")),
+    ).toBeNull();
+  },
+);
+
 test.skipIf(process.platform === "win32" || !diskIgnoresCase())(
   "another spelling in upper or lower case of a node_modules/.bin above is that folder (skipped when the disk tells case apart)",
-  () => {
+  async () => {
     const work = aboveScene();
     const shouting = join(work.above, "NODE_MODULES", ".BIN");
-    expect(findProgram("git", work.options([shouting]))).toBeNull();
+    expect(await findProgram("git", await work.options([shouting]))).toBeNull();
   },
 );

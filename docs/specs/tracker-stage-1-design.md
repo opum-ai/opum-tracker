@@ -46,6 +46,14 @@ Tracker brings its own rule for this, without a new dependency. It builds on `st
 | A program that isn't a Node program | Started by its full path; on Windows only an `.exe` |
 | What the program gets | The same cleaned PATH |
 
+**Which folder's records are shown:** Tracker shows what Opum Tasks answers in the start folder, always. It takes the folder Git names there (`git rev-parse --show-toplevel`), once per round, and name, version, release, tasks, documents and the watched files all come from that folder. If Git names none, Tracker says that this isn't a Git project.
+
+**For starting programs only, the project** is the nearest folder upwards that contains `.git`, as a folder or a file, and is neither the home folder nor above it, found only by looking at the disk. Nothing inside it is started. Without one, the start folder counts as the project, except as below.
+
+**Folders above:** `node_modules/.bin` of every folder above the start folder doesn't count either. The folder above itself does.
+
+**Started in the home folder or above it, without a project** (also `/`, and the root of every drive on Windows), Tracker doesn't start a program that lies directly in the start folder, or one in `node_modules/.bin` of it or of a folder above. A link that leads to such a program doesn't start it either. Every step of a link counts, here and in a project: also one that lies in such a folder and leads out of it. Directly in the start folder, this applies to links to programs, not to folders. Programs in folders below are started.
+
 **Only in `node_modules` of the project:** not started, because what is in a project would then decide what runs on your computer. The page says how to install it for the computer.
 
 **Windows proof:** a CI job installs the published Opum Tasks and Opum Context 1.0.1 with npm and has Tracker's own code find and start them, with a space in the path and with a search text that contains `&`, `%` and `"`.
@@ -62,9 +70,10 @@ Tracker brings its own rule for this, without a new dependency. It builds on `st
 |---|---|
 | `task list --include-archived --fields …` | every list and the graph. Without `--include-archived`, archived tasks are missing [M]. |
 | `task list --ready --fields id` | which tasks are ready |
-| `question list`, `decision list`, `milestone list`, `draft list` | their views |
+| `question list`, `decision list`, `milestone list --include-archived`, `draft list` | their views |
 | `task view <id>` | the side panel, when it opens |
 | `opum-context export`, `check`, `query -- <words>`, `graph` | docs. The words come after `--`, so a search can't become an option [M]. |
+| `git rev-parse --show-toplevel` | which folder's records are shown (section 2a) |
 | `git for-each-ref`, `worktree list`, `log`, `status`, `tag` | Git view |
 
 **Size:** a real project with about 1,900 tasks gives 10.7 MB in full, 1.4 MB with the fields the lists show, and 0.8 MB when criteria are only counted [M]. The browser gets the last one. Whether that keeps the 100 ms of test 5 is measured in step 2; if not, only changed tasks are sent.

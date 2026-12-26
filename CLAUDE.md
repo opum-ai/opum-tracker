@@ -42,14 +42,10 @@ slice lands.
 
 - **Read-only over task records.** It never writes `.opum/tasks/` or `.quest/`.
   A task change runs `opum tasks`, so Opum Tasks stays the only writer; without
-  it the page is read-only (ADR section 14, section 5).
-- **Data-directory classification mirrors Opum Tasks exactly**: `.opum/tasks/`
-  is `new`, `.quest/` is `legacy`, both present is `both`, neither is `none`
-  (opum-tasks `src/domain/data-directory.ts`, OTSK-600). On `both`, reads take
-  `.opum/tasks/`, but the tracker surfaces the conflict on stderr and never
-  silently picks one.
-- **Fails closed** on a record it cannot validate or a schema version it does
-  not know, naming the file and the value.
+  it the page only says what is missing.
+- Opum Tasks chooses the data directory and validates the records. Tracker
+  repeats its warnings and errors, and never reads a record file itself. Opum
+  Tasks 1.0.1 doesn't refuse a newer record format yet; 1.0.2 will.
 - **Node 22 or newer.** `npm ci --ignore-scripts` on CI; no lifecycle scripts on
   a runner (DEC-240 item 1).
 - **`check` and `lore check` are required on `dev` and `main`.** Read the rules

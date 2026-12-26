@@ -31,10 +31,11 @@
     "format": "biome format --write .",
     "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
     "test": "npm run build && vitest run",
+    "test:slow": "vitest run --config vitest.slow.config.ts",
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.8",

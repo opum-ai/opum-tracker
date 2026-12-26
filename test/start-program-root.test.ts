@@ -1,6 +1,6 @@
-// OTRK-18: the root of a disk counts as a project like any other folder, and the
-// started program sees exactly one PATH. Nothing is written in a root. This file
-// runs on all three systems (the CI start-file job runs it too).
+// OTRK-18: what starts with the root of a disk as project or as start folder,
+// and the started program sees exactly one PATH. Nothing is written in a root.
+// This file runs on all three systems (the CI start-file job runs it too).
 import { afterAll, expect, test } from "vitest";
 import {
   chmodSync,
@@ -15,10 +15,10 @@ import { delimiter, join, parse } from "node:path";
 
 import {
   findProgram,
+  foldersRefusedWithoutProject,
   isInside,
   planStart,
-  projectFolder,
-  startRefusal,
+  startRuleProject,
 } from "../src/data/start-program.ts";
 
 const created: string[] = [];
@@ -61,16 +61,20 @@ test.each([
   expect(isInside(path, folder, platform)).toBe(inside);
 });
 
-test("with the root of the disk as project, no program on that disk starts", () => {
+test("with the root of the disk as project, no program on that disk starts", async () => {
   const { folder, git } = folderWithGit();
   const env = { PATH: folder };
   const elsewhere = tempDir();
   // Positive control: the same program starts for a project that does not hold it.
   expect(
-    findProgram("git", { project: elsewhere, startFolder: elsewhere, env }),
+    await findProgram("git", {
+      project: elsewhere,
+      startFolder: elsewhere,
+      env,
+    }),
   ).toBe(git);
   expect(
-    findProgram("git", {
+    await findProgram("git", {
       project: parse(folder).root,
       startFolder: elsewhere,
       env,
@@ -78,25 +82,35 @@ test("with the root of the disk as project, no program on that disk starts", () 
   ).toBeNull();
 });
 
-test("started in the root of the disk, no program starts and the message says why", () => {
-  const { folder } = folderWithGit();
+test("started in the root of the disk, a program in a folder below starts", async () => {
+  const { folder, git } = folderWithGit();
   const root = parse(folder).root;
-  // Also with a project that does not hold the program, as on a second disk.
-  for (const project of [projectFolder(root), tempDir()]) {
+  // Also without a home folder to compare with.
+  for (const home of [tempDir(), join(tempDir(), "missing")]) {
+    const project = await startRuleProject(root, home);
+    expect(project).toBeNull();
     const options = { project, startFolder: root, env: { PATH: folder } };
-    expect(findProgram("git", options)).toBeNull();
-    let thrown: unknown;
-    try {
-      planStart("git", [], options);
-    } catch (error) {
-      thrown = error;
-    }
-    expect(startRefusal(thrown)).toContain("the root of a disk");
-    expect(startRefusal(thrown)).toContain("Nothing was started");
+    expect(await findProgram("git", options)).toBe(git);
+    await expect(planStart("git", [], options)).resolves.toBeDefined();
   }
 });
 
-test("every spelling of PATH is cleaned or removed: the started program sees one", () => {
+test.each([
+  ["/", "linux", ["/", "/node_modules/.bin"]],
+  ["D:\\", "win32", ["D:\\", "D:\\node_modules\\.bin"]],
+  [
+    "C:\\Users",
+    "win32",
+    ["C:\\Users", "C:\\Users\\node_modules\\.bin", "C:\\node_modules\\.bin"],
+  ],
+] as const)(
+  "without a project, started in %s (%s), only these folders are refused",
+  (start, platform, refused) => {
+    expect(foldersRefusedWithoutProject(start, platform)).toEqual(refused);
+  },
+);
+
+test("every spelling of PATH is cleaned or removed: the started program sees one", async () => {
   const { folder } = folderWithGit();
   const project = tempDir();
   const inProject = join(project, "bin");
@@ -107,7 +121,11 @@ test("every spelling of PATH is cleaned or removed: the started program sees one
     { path: inProject, PATH: dirty },
     { Path: dirty },
   ]) {
-    const plan = planStart("git", [], { project, startFolder: project, env });
+    const plan = await planStart("git", [], {
+      project,
+      startFolder: project,
+      env,
+    });
     const seen = Object.entries(plan.env).filter(
       ([name]) => name.toLowerCase() === "path",
     );

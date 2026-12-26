@@ -18,13 +18,17 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { gitFolder, programEnvironment, toolsPath } from "./helpers/tools.ts";
+
 const bin = resolve("dist/bin/opum-tracker.js");
 const LARGE = 500_000;
 const PAUSE_MS = 1_500;
 
 const created: string[] = [];
+const git = gitFolder();
 afterAll(() => {
   for (const dir of created) rmSync(dir, { recursive: true, force: true });
+  git.remove();
 });
 
 function tempDir(): string {
@@ -33,9 +37,12 @@ function tempDir(): string {
   return dir;
 }
 
-/** A project of `count` task records, each with these fields on top. */
+/** A Git project of `count` task records, each with these fields on top. The
+ * native real path is the spelling git answers with, also for a Windows short
+ * name. */
 function project(count: number, fields: Record<string, unknown>): string {
-  const root = tempDir();
+  const root = realpathSync.native(tempDir());
+  expect(spawnSync("git", ["init", "-q", root]).status).toBe(0);
   const tasks = join(root, ".quest", "tasks");
   mkdirSync(tasks, { recursive: true });
   const base = JSON.parse(
@@ -48,17 +55,16 @@ function project(count: number, fields: Record<string, unknown>): string {
       JSON.stringify({ ...base, id, ...fields }),
     );
   }
+  writeFileSync(
+    join(root, ".quest", "workspace.toml"),
+    'schemaVersion = 1\nname = "large"\ntaskIdPrefix = "OTRK"\n',
+  );
   return root;
 }
 
-/** No program on PATH, so no git is started and every run prints the same. */
+/** The tool that reads these projects and Git, so every run prints the same. */
 function environment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (key.toLowerCase() === "path") delete env[key];
-  }
-  env.PATH = tempDir();
-  return env;
+  return programEnvironment([toolsPath("0.15.1"), git.folder], tempDir());
 }
 
 /** What the program writes when nothing can be slow: both streams into files. */
@@ -146,27 +152,28 @@ test("large JSON reaches a fast reader completely", async () => {
   expect(fast.status).toBe(0);
 });
 
-test("a long error text reaches a slow reader completely", async () => {
-  // Every wrong label is one more part of the one line that names the file.
-  const root = project(1, { labels: new Array<number>(12_000).fill(1) });
-  const args = ["--root", root, "--json"];
-  const expected = intoFiles(args);
-  expect(expected.status).toBe(1);
-  expect(expected.stderr.length).toBeGreaterThan(LARGE);
+// An error line names the argument it is about, so a long one is long. Windows
+// can't pass one this long, and Node writes to a pipe synchronously there.
+test.skipIf(process.platform === "win32")(
+  "a long error text reaches a slow reader completely",
+  async () => {
+    // Below the longest single argument Linux takes, above a pipe's buffer.
+    const args = [`--${"x".repeat(120_000)}`];
+    const expected = intoFiles(args);
+    expect(expected.status).toBe(2);
+    expect(expected.stderr.length).toBeGreaterThan(100_000);
 
-  const slow = await throughPipes(args, "slow");
-  expect(slow.stderr.length).toBe(expected.stderr.length);
-  expect(slow.stderr.equals(expected.stderr)).toBe(true);
-  expect(slow.status).toBe(1);
-});
+    const slow = await throughPipes(args, "slow");
+    expect(slow.stderr.length).toBe(expected.stderr.length);
+    expect(slow.stderr.equals(expected.stderr)).toBe(true);
+    expect(slow.status).toBe(2);
+  },
+);
 
 test("a reader that closes early gets no stack trace, and the exit code is 0", async () => {
-  // Without git, or outside a repository root, a warning is printed. So this
-  // project is a repository and PATH stays, and stderr can be empty. The native
-  // real path is the spelling git answers with, also for a Windows short name.
-  const root = realpathSync.native(project(100, { title: "t".repeat(8_000) }));
-  expect(spawnSync("git", ["init", "-q", root]).status).toBe(0);
+  const root = project(100, { title: "t".repeat(8_000) });
   const child = spawn(process.execPath, [bin, "--root", root, "--json"], {
+    env: environment(),
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 30_000,
   });
@@ -202,7 +209,8 @@ test("the process ends by itself after --version, --help, --json and each error"
   } finally {
     busy.close();
   }
-});
+  // Seven programs one after another; an error is only said at its second look.
+}, 30_000);
 
 // Windows has no signals to send: a kill there ends any process.
 test.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM"] as const)(

@@ -41,6 +41,13 @@ jobs:
       - name: install
         run: npm ci --ignore-scripts
         shell: bash
+      # OTRK-18: the published tools the tests read example projects with,
+      # installed OUTSIDE the repository with --ignore-scripts and exact
+      # versions (scripts/install-test-tools.mjs). Without them the tests
+      # fail with the install sentence; they never skip.
+      - name: install the test tools
+        run: node scripts/install-test-tools.mjs
+        shell: bash
       - name: typecheck
         run: npm run typecheck
         shell: bash
@@ -52,6 +59,35 @@ jobs:
         shell: bash
       - name: test
         run: npm test
+        shell: bash
+
+  # OTRK-18: the slow tests of following changes, with the published Opum Tasks
+  # and Git on generated projects (spec tests 2, 3, 4 and 21). They measure
+  # times, so they run beside the other jobs and wait for none.
+  live-data:
+    name: live-data
+    # GITHUB-HOSTED ONLY, standard runners (public repository).
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+      - name: install
+        run: npm ci --ignore-scripts
+        shell: bash
+      - name: install the test tools
+        run: node scripts/install-test-tools.mjs
+        shell: bash
+      - name: slow tests
+        run: npm run test:slow
         shell: bash
 
   lore-check:
@@ -126,6 +162,19 @@ jobs:
       - name: build
         run: npm run build
         shell: bash
+      # OTRK-18: the same published tools as in `check`, so the example
+      # projects are read by every version on all three systems too.
+      - name: install the test tools
+        run: node scripts/install-test-tools.mjs
+        shell: bash
+      - name: example projects read by every version
+        shell: bash
+        run: npx --no-install vitest run test/project-fixtures.test.ts
+      # The kill test runs here so the Windows branch (taskkill /T, not tried
+      # by the author) is proven on a real Windows runner.
+      - name: ending a command ends what it started
+        shell: bash
+        run: npx --no-install vitest run test/run-command.test.ts
       - name: prove the packed start file on Node, and the published commands
         shell: bash
         run: node scripts/prove-start-file.mjs
@@ -138,8 +187,10 @@ jobs:
       - name: compare with the 1.0.0 records
         shell: bash
         run: npx --no-install vitest run test/published-1.0.0.test.ts
-      # A Linux disk tells case apart, so the test is skipped there. On the
-      # other two the step fails when the title selects no test.
+      # The test itself probes the disk and skips where it tells case apart,
+      # as on Linux, so the step is skipped there. On the other two the step
+      # fails when the title selects no test, so a renamed test can't go
+      # green with nothing run.
       - name: upper and lower case in PATH
         if: runner.os != 'Linux'
         shell: bash

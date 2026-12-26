@@ -178,7 +178,7 @@ test("the candidate job packs and attests but reaches no stage, publish or regis
   expect(candidate).toContain("name: candidate-receipt");
   expect(candidate).toContain('test "$PROVEN" = "$GITHUB_SHA"');
   expect(candidate).toMatch(
-    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
+    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+node scripts\/install-test-tools\.mjs\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
   );
   expect(candidate).toContain("node scripts/prove-start-file.mjs");
   expect(candidate).not.toContain("npm stage");
@@ -212,7 +212,7 @@ test("the package job proves the tracked CI run and removes private only in its 
   // OTRK-16 AC3: the release run requires the start-file proof.
   expect(pkg).toContain("node scripts/prove-start-file.mjs");
   expect(pkg).toMatch(
-    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
+    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+node scripts\/install-test-tools\.mjs\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
   );
   expect(jobBlock(release, "gate")).toContain(
     "prove-run.mjs --runs-json runs.json --path .github/workflows/ci.yml",

@@ -5,11 +5,9 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
-import {
-  gitEnvironment,
-  readCurrentRelease,
-} from "../src/application/current-release.ts";
+import { gitEnvironment } from "../src/data/git-environment.ts";
 import { findProgram } from "../src/data/start-program.ts";
+import { readRelease as readCurrentRelease } from "./helpers/release.ts";
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -275,7 +273,7 @@ test("a subdirectory of a repository does not read its parent's tags (N2)", asyn
   });
   expect(release.tag).toBeNull();
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("not the root of its git repository");
+  expect(warnings[0]).toContain("not the root of a git repository");
 });
 
 /** The real git's directory on this PATH, for the next test's positive control. */
@@ -307,7 +305,7 @@ test("the release is read with the git of PATH, never with one in the current fo
     process.env.PATH = ".";
     expect((await readCurrentRelease(root, { warn })).tag).toBeNull();
     expect(warnings).toEqual([
-      'Warning: could not run git for repository discovery: Executable not found in $PATH: "git"; showing no release recorded.',
+      "Warning: could not run git; showing no release recorded.",
     ]);
   } finally {
     process.chdir(before.cwd);
@@ -324,8 +322,15 @@ test("git's environment switches off the lookup in the current folder, under one
     HOME: "/home/x",
     NoDefaultCurrentDirectoryInExePath: "1",
     GIT_NO_LAZY_FETCH: "1",
+    GIT_OPTIONAL_LOCKS: "0",
     GIT_TERMINAL_PROMPT: "0",
   });
+});
+
+test("the release read never takes an optional lock, whatever was set", () => {
+  expect(gitEnvironment({ GIT_OPTIONAL_LOCKS: "1" }).GIT_OPTIONAL_LOCKS).toBe(
+    "0",
+  );
 });
 
 function sourceFiles(directory: string): readonly string[] {
@@ -341,10 +346,10 @@ function sourceFiles(directory: string): readonly string[] {
   return found;
 }
 
-test("only current-release.ts spawns a program, and only data/start-program.ts plans one", () => {
+test("only the runner spawns programs, and only data/start-program.ts plans one", () => {
   const starts =
     /\b(?:spawnSync|spawn|execFile|execSync|fork)\s*\(|from "node:child_process"/g;
-  const plans = /export function (?:planStart|findProgram)/g;
+  const plans = /export (?:async )?function (?:planStart|findProgram)/g;
   const src = join(import.meta.dirname, "..", "src");
   const spawning: string[] = [];
   const planning: string[] = [];
@@ -357,13 +362,13 @@ test("only current-release.ts spawns a program, and only data/start-program.ts p
     if (text.match(plans) !== null) planning.push(label);
   }
   expect(read).toBeGreaterThan(5);
-  expect([...new Set(spawning)]).toEqual(["application/current-release.ts"]);
+  expect([...new Set(spawning)]).toEqual(["data/run-command.ts"]);
   expect([...new Set(planning)]).toEqual(["data/start-program.ts"]);
 });
 
-test("git is found by the tracker's start rule: PATH folders only, outside the project", () => {
+test("git is found by the tracker's start rule: PATH folders only, outside the project", async () => {
   const here = process.cwd();
-  expect(findProgram("git", { project: here, startFolder: here })).toBe(
+  expect(await findProgram("git", { project: here, startFolder: here })).toBe(
     join(realGitDirectory(), "git"),
   );
 });

@@ -68,6 +68,8 @@ It works with the released Opum Tasks 1.0 and Opum Context 1.0 and shows only wh
 
 When no page is open, Tracker looks for nothing. When Tracker stops, the page says so and since when.
 
+If the data folder, `tasks/`, `completed/` or a single record is a link that leads out of the project, Tracker looks at names, times and sizes behind it, never at contents, and only at what Opum Tasks reads itself.
+
 **Why not file watching?** Measured on this Mac with Bun 1.3.14 [M]. It has to be repeated on Node 22; comparing file times doesn't depend on it:
 
 | Test | Result |
@@ -97,6 +99,8 @@ One round of commands at a time, and at most one per second. If a change comes d
 | up to 5 seconds | the last view, unchanged |
 | more than 5 seconds | the newest answers that came without an error, marked **"Still changing"** with the time. Single records are right, but a task that is being moved can be missing for a moment, so rule 7 applies. |
 | 10 seconds without any answer free of errors | the last view, marked as old |
+
+Once `--json` or the first view reads the project, it gives an answer even if a disk stops answering; the process itself may only end when the disk does. After those 10 seconds a disk that is slow to answer gets one second more once the commands have ended. After 25 seconds in all, Tracker gives up on the disk, while a command that is still running has its own limit.
 
 With the first quiet round, both marks go.
 
@@ -149,8 +153,11 @@ Search starts when you pause typing, says that it's searching, and never holds u
 
 - **Version 1.1.0** [P]. It needs Node 22 or newer instead of Bun, and Opum Tasks. Publishing it is a separate decision.
 - **Must work with** Opum Tasks and Opum Context 1.0.0 and 1.0.1, and with the older `quest` 0.15.1 as long as the project still uses `.quest/`: it returned all six lists there [M]. A first check found no difference that matters here [M]: the same ready tasks, the same list of commands and fields in Opum Tasks except one new field in the reply of `migrate`, the same 33 commands and options in Opum Context, the same replies from the four commands of section 5 except for the version number and a checksum in `export`, the same speed for `export` and `check`, and Tracker 1.0.0 reads the records that 1.0.1 writes. All tests of section 9 run against both versions.
-- `opum-tracker`, `--json`, `--root`, `--port`, and every key `--json` prints today. New keys may be added. Exit codes stay, except where Opum Tasks or Git is missing: today that works, then it's an error.
+- `opum-tracker`, `--json`, `--root`, `--port`, and every key `--json` prints today. New keys may be added. Exit codes stay, except where Opum Tasks or Git is missing, or the folder isn't in a Git project: today that works, then it's an error.
 - The data is the same: for two real projects and three variants of an example project, more than 800 tasks and 200 decisions together, each record from the commands was equal to the file [M].
+- Decisions and milestones come sorted by id. Fields that Opum Tasks doesn't return are missing: `at` of a decision, and keys its format doesn't know.
+- If the records keep changing for 10 seconds, `--json` prints the newest answers with the extra key `"stillChanging": true` and a warning on stderr. The exit code stays 0.
+- Tracker shows what Opum Tasks answers in the folder it is started in, always. In a subfolder that is the whole Git project.
 - The current release moves from its own tab into Git.
 - The tab "Issues" becomes Backlog, Board and All tasks. "To-dos" goes, because To Do is a status.
 

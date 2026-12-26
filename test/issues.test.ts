@@ -6,7 +6,7 @@ import {
   matchesStatusFilter,
   statusToken,
   visibleLabels,
-} from "../src/application/issues.ts";
+} from "./helpers/old-issues.ts";
 import { record } from "./helpers/records.ts";
 
 test("rows are non-terminal first, then newest first", () => {

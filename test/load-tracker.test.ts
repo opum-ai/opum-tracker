@@ -9,7 +9,7 @@ import {
   DuplicateTaskIdError,
   type LoadFileSystem,
   loadTracker,
-} from "../src/application/load-tracker.ts";
+} from "./helpers/old-load-tracker.ts";
 import {
   activeDataDirectory,
   BOTH_PRESENT_READ_NOTICE,

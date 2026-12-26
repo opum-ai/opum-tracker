@@ -8,9 +8,11 @@
  *
  *   - only absolute PATH folders outside the project count, also when a link
  *     leads into the project;
- *   - started in the root of a disk, no program is started at all;
  *   - nothing is started from the node_modules/.bin of a folder above the
  *     start folder;
+ *   - without a project, when the start folder is the home folder, lies above
+ *     it or is the root of a disk, only what lies directly in the start folder
+ *     and in the node_modules/.bin of it and of the folders above is refused;
  *   - a program is started by its full path, never through a shell;
  *   - a Windows command file is only read, to find the Node program behind it;
  *     without one, nothing is started;
@@ -18,26 +20,36 @@
  *     every system, so the project cannot influence which one is used;
  *   - a program that is not a Node program is started by its full path; on
  *     Windows only an `.exe`;
- *   - a program, or the Node file behind a command file, whose real path is in
- *     the project or directly in such a node_modules/.bin is not started;
+ *   - a program, a command file on the way or the Node file behind it, whose
+ *     real path is in the project or directly in such a node_modules/.bin, or
+ *     that a link leads to through one of these, is not started; a linked
+ *     folder anywhere in a path counts as such a link, on PATH too;
  *   - the started program gets the same cleaned PATH and
  *     `NoDefaultCurrentDirectoryInExePath=1`.
  */
 
+import { constants } from "node:fs";
 import {
-  accessSync,
-  closeSync,
-  constants,
-  existsSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+  access,
+  lstat,
+  open,
+  readFile,
+  readlink,
+  realpath,
+  stat,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, posix, win32 } from "node:path";
+import {
+  basename,
+  delimiter,
+  dirname,
+  join,
+  parse,
+  posix,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 /** The environment a lookup reads and a start receives. */
 export type StartEnvironment = Record<string, string | undefined>;
@@ -48,10 +60,10 @@ export interface StartPlan {
   readonly env: StartEnvironment;
 }
 
-/** The tracker always knows its project; a start without one is refused. */
 export interface StartOptions {
-  /** From {@link projectFolder}: nothing inside it may decide what starts. */
-  readonly project: string;
+  /** From {@link startRuleProject}: nothing inside it may decide what starts.
+   * Null without one, in the home folder, above it or in the root of a disk. */
+  readonly project: string | null;
   /** The folder the tracker was started for: the node_modules/.bin of every
    * folder above it decides nothing either. */
   readonly startFolder: string;
@@ -87,36 +99,63 @@ function isDiskRoot(folder: string): boolean {
 
 /** True when `folder` is the home folder or lies above it. False when the home
  * folder cannot be determined or does not exist. */
-function holdsHome(folder: string, home: string | undefined): boolean {
+async function holdsHome(
+  folder: string,
+  home: string | undefined,
+): Promise<boolean> {
   let realHome: string;
   try {
-    realHome = realpathSync.native(home ?? homedir());
+    realHome = await realpath(home ?? homedir());
   } catch {
     return false;
   }
   return isInside(realHome, folder);
 }
 
+function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
 /**
- * The project of a start folder is the whole Git repository that holds it: the
- * nearest folder, from the start folder's real path upwards, that contains
- * `.git` as a folder or as a file. Without one, the start folder is the
- * project, and also when that folder is the home folder or lies above it.
- * Only the disk is read; git is not started.
+ * The project as the rule for starting programs sees it, and only that rule:
+ * never use it for data. Which folder's records are shown is Git's answer
+ * (src/data/project-folder.ts).
+ *
+ * It is the nearest folder, from the start folder's real path upwards, that
+ * contains `.git` as a folder or as a file, unless that is the home folder or
+ * lies above it. Without one, the start folder is the project; null when the
+ * start folder itself is the home folder, lies above it or is the root of a
+ * disk. Only the disk is read; git is not started.
  */
-export function projectFolder(startFolder: string, home?: string): string {
-  let folder: string;
+export async function startRuleProject(
+  startFolder: string,
+  home?: string,
+): Promise<string | null> {
+  let start: string;
   try {
-    folder = realpathSync.native(startFolder);
+    start = await realpath(startFolder);
   } catch {
     return startFolder;
   }
-  while (!existsSync(join(folder, ".git"))) {
+  let folder = start;
+  while (!(await exists(join(folder, ".git")))) {
     const parent = dirname(folder);
-    if (parent === folder) return startFolder;
+    if (parent === folder) break;
     folder = parent;
   }
-  return holdsHome(folder, home) ? startFolder : folder;
+  if (
+    (await exists(join(folder, ".git"))) &&
+    // "/" lies above every home; a Windows drive does not.
+    !(process.platform !== "win32" && isDiskRoot(folder)) &&
+    !(await holdsHome(folder, home))
+  )
+    return folder;
+  return isDiskRoot(start) || (await holdsHome(start, home))
+    ? null
+    : startFolder;
 }
 
 /** Only these extensions may be a hit on Windows: an .exe, or a command file
@@ -173,63 +212,145 @@ function comparable(path: string, windows: boolean): string {
   return windows ? path.toLowerCase() : path;
 }
 
-/** The real node_modules/.bin of every folder above `folder`, up to the root
- * of the disk. One that does not exist or cannot be resolved is skipped. */
-function binFoldersAbove(folder: string): readonly string[] {
-  const found: string[] = [];
-  for (let below = folder; dirname(below) !== below; below = dirname(below)) {
-    try {
-      found.push(
-        realpathSync.native(join(dirname(below), "node_modules", ".bin")),
-      );
-    } catch {
-      // Missing or not resolvable: nothing can be started from it.
-    }
+/**
+ * Without a project: the folders whose own programs never start, before their
+ * links are resolved. The start folder, its node_modules/.bin and that of every
+ * folder above it. With a project the same list counts without the start folder
+ * itself, which is then judged as part of the project.
+ */
+export function foldersRefusedWithoutProject(
+  startFolder: string,
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  const rules = platform === "win32" ? win32 : posix;
+  const refused = [startFolder];
+  let folder = startFolder;
+  for (;;) {
+    refused.push(rules.join(folder, "node_modules", ".bin"));
+    const parent = rules.dirname(folder);
+    if (parent === folder) return refused;
+    folder = parent;
   }
-  return found;
+}
+
+/** More links in a row than this are not followed. */
+const MAX_LINK_STEPS = 40;
+
+/** What refuses a path, all folders in the system's own spelling. */
+interface Rule {
+  readonly project: string | null;
+  /** The node_modules/.bin folders that decide nothing. */
+  readonly bins: readonly string[];
+  /** The start folder when there is no project, else null. */
+  readonly direct: string | null;
+  readonly platform: NodeJS.Platform;
+}
+
+function spelled(path: string, rule: Pick<Rule, "platform">): string {
+  return comparable(path, rule.platform === "win32");
+}
+
+function inProject(path: string, rule: Rule): boolean {
+  return rule.project !== null && isInside(path, rule.project, rule.platform);
 }
 
 /**
- * Whether a folder on PATH, or a program file, may decide what starts. False
- * when the start folder is the root of a disk, when its real path is the project
- * or inside it, and when the folder, or the folder that really holds the file,
- * is the node_modules/.bin of a folder above the start folder. All sides are the
- * system's own spelling of the real path, so a link or another spelling of the
- * same folder (upper or lower case, a Windows short name) still counts.
+ * The real path of `path`, taken one step at a time, so that the folder of
+ * every link is seen: also of a linked folder in the middle of a path. Null
+ * when it cannot be followed, when a link on the way lies in the project or in
+ * a refused node_modules/.bin, or when a link that stands for a program lies
+ * directly in the start folder (without a project).
  */
-function mayStartFrom(
+async function walk(
+  path: string,
+  rule: Rule,
+  program: boolean,
+): Promise<string | null> {
+  const separators = sep === "/" ? "/" : /[\\/]/;
+  let at = parse(path).root;
+  const rest = path.slice(at.length).split(separators);
+  let links = 0;
+  try {
+    while (rest.length > 0) {
+      const part = rest.shift() as string;
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        at = dirname(at);
+        continue;
+      }
+      const next = join(at, part);
+      if (!(await lstat(next)).isSymbolicLink()) {
+        at = next;
+        continue;
+      }
+      const target = await readlink(next);
+      const holder = await realpath(at);
+      links += 1;
+      if (links > MAX_LINK_STEPS || inProject(holder, rule)) return null;
+      const folder = spelled(holder, rule);
+      if (rule.bins.includes(folder)) return null;
+      if (program && rest.length === 0 && folder === rule.direct) return null;
+      const { root } = parse(target);
+      at = resolve(at, root);
+      rest.unshift(...target.slice(root.length).split(separators));
+    }
+    return await realpath(at);
+  } catch {
+    // A path that cannot be resolved cannot be proven allowed.
+    return null;
+  }
+}
+
+/**
+ * Whether a folder on PATH, or a program file, may decide what starts. With a
+ * project: false when its real path is the project or inside it, or is in the
+ * node_modules/.bin of the start folder or of a folder above it, and when a
+ * link on the way lies in one of these. Without one: false when its folder is
+ * one of {@link foldersRefusedWithoutProject}, and when a link on the way says
+ * so (see {@link walk}). All sides are the system's own spelling of the real
+ * path, so a link or another spelling of the same folder (upper or lower case,
+ * a Windows short name) still counts.
+ */
+async function mayStartFrom(
   path: string,
   kind: "folder" | "file",
   options: StartOptions,
-): boolean {
-  let realPath: string;
-  let realProject: string;
+): Promise<boolean> {
+  let project: string | null;
   let realStart: string;
   try {
-    realPath = realpathSync.native(path);
-    realProject = realpathSync.native(options.project);
-    realStart = realpathSync.native(options.startFolder);
+    project = options.project === null ? null : await realpath(options.project);
+    realStart = await realpath(options.startFolder);
   } catch {
-    // A path that cannot be resolved cannot be proven allowed.
     return false;
   }
-  if (isDiskRoot(realStart)) return false;
   const platform = options.platform ?? process.platform;
-  if (isInside(realPath, realProject, platform)) return false;
-  const windows = platform === "win32";
-  const candidate = comparable(realPath, windows);
-  const holder = kind === "folder" ? candidate : dirname(candidate);
-  return !binFoldersAbove(realStart).some(
-    (bin) => comparable(bin, windows) === holder,
+  // The folders are spelled by the rules of the disk they are on.
+  const listed = foldersRefusedWithoutProject(realStart);
+  const refused = await Promise.all(
+    listed.slice(1).map((folder) =>
+      // Missing: nothing can be started from it.
+      realpath(folder).catch(() => folder),
+    ),
   );
+  const rule: Rule = {
+    project,
+    bins: refused.map((folder) => spelled(folder, { platform })),
+    direct: project === null ? spelled(realStart, { platform }) : null,
+    platform,
+  };
+  const real = await walk(path, rule, kind === "file");
+  if (real === null || inProject(real, rule)) return false;
+  const holder = spelled(kind === "folder" ? real : dirname(real), rule);
+  return holder !== rule.direct && !rule.bins.includes(holder);
 }
 
 /** The PATH folders that may count: absolute, and allowed by
  * {@link mayStartFrom}. */
-function allowedPathDirectories(
+async function allowedPathDirectories(
   env: StartEnvironment,
   options: StartOptions,
-): readonly string[] {
+): Promise<readonly string[]> {
   const raw = pathValue(env);
   if (raw === undefined) return [];
   const windows = (options.platform ?? process.platform) === "win32";
@@ -239,17 +360,17 @@ function allowedPathDirectories(
     const entry = windows ? stripQuotes(part) : part;
     if (entry === "" || entry === ".") continue;
     if (!isAbsoluteFolder(entry, windows)) continue;
-    if (!mayStartFrom(entry, "folder", options)) continue;
+    if (!(await mayStartFrom(entry, "folder", options))) continue;
     directories.push(entry);
   }
   return directories;
 }
 
 /** The child environment: the given one, with the same cleaned PATH. */
-function startEnvironment(
+async function startEnvironment(
   env: StartEnvironment,
   options: StartOptions,
-): StartEnvironment {
+): Promise<StartEnvironment> {
   const startEnv: StartEnvironment = {};
   for (const [key, value] of Object.entries(env)) {
     if (key.toLowerCase() !== "nodefaultcurrentdirectoryinexepath")
@@ -258,7 +379,7 @@ function startEnvironment(
   startEnv.NoDefaultCurrentDirectoryInExePath = "1";
   const windows = (options.platform ?? process.platform) === "win32";
   const separator = windows ? ";" : delimiter;
-  const kept = allowedPathDirectories(env, options);
+  const kept = await allowedPathDirectories(env, options);
   // One PATH only: the cleaned one, under the spelling the lookup read. A
   // second spelling left as it was could be the one the started program reads.
   const names = Object.keys(env).filter((key) => key.toLowerCase() === "path");
@@ -299,37 +420,40 @@ function suffixesFor(name: string, env: StartEnvironment): readonly string[] {
     : ["", ...extensions];
 }
 
-function isLinkOrFile(path: string): boolean {
+async function isLinkOrFile(path: string): Promise<boolean> {
   try {
-    return !lstatSync(path).isDirectory();
+    return !(await lstat(path)).isDirectory();
   } catch {
     return false;
   }
 }
 
-function isExecutableFile(candidate: string, windows: boolean): boolean {
+async function isExecutableFile(
+  candidate: string,
+  windows: boolean,
+): Promise<boolean> {
   try {
-    if (!statSync(candidate).isFile()) return false;
-    if (!windows) accessSync(candidate, constants.X_OK);
+    if (!(await stat(candidate)).isFile()) return false;
+    if (!windows) await access(candidate, constants.X_OK);
     return true;
   } catch (error) {
     // A program from the Windows store is a link that stat cannot follow, yet it starts.
     return (
       windows &&
       (error as NodeJS.ErrnoException).code !== "ENOENT" &&
-      isLinkOrFile(candidate)
+      (await isLinkOrFile(candidate))
     );
   }
 }
 
 /** False when the program found may not start for what is behind its links. */
-function mayStartProgram(
+async function mayStartProgram(
   candidate: string,
   windows: boolean,
   options: StartOptions,
-): boolean {
+): Promise<boolean> {
   try {
-    realpathSync.native(candidate);
+    await realpath(candidate);
   } catch {
     // The Windows store link cannot be followed; its folder already counted.
     return windows;
@@ -341,15 +465,15 @@ function mayStartProgram(
  * Whether the first line of a program names Node: `#!/usr/bin/env node` or a
  * path ending in node. Returns the options written there, or null.
  */
-function nodeShebang(path: string): readonly string[] | null {
+async function nodeShebang(path: string): Promise<readonly string[] | null> {
   const head = Buffer.alloc(512);
   let length: number;
   try {
-    const file = openSync(path, "r");
+    const file = await open(path, "r");
     try {
-      length = readSync(file, head, 0, head.length, 0);
+      length = (await file.read(head, 0, head.length, 0)).bytesRead;
     } finally {
-      closeSync(file);
+      await file.close();
     }
   } catch {
     return null;
@@ -373,24 +497,58 @@ function nodeShebang(path: string): readonly string[] | null {
  * Windows the PATHEXT extensions narrowed to .exe, .cmd and .bat are tried in
  * order, and a name without an extension is never a hit.
  */
-export function findProgram(
+export async function findProgram(
   name: string,
   options: StartOptions,
-): string | null {
+): Promise<string | null> {
   const windows = (options.platform ?? process.platform) === "win32";
   const env = options.env ?? process.env;
   const suffixes = windows ? suffixesFor(name, env) : [""];
-  for (const directory of allowedPathDirectories(env, options)) {
+  for (const directory of await allowedPathDirectories(env, options)) {
     for (const suffix of suffixes) {
       const candidate = join(directory, name + suffix);
       if (
-        isExecutableFile(candidate, windows) &&
-        mayStartProgram(candidate, windows, options)
+        (await isExecutableFile(candidate, windows)) &&
+        (await mayStartProgram(candidate, windows, options))
       )
         return candidate;
     }
   }
   return null;
+}
+
+/**
+ * Whether a program that {@link findProgram} did not find is there all the
+ * same: in the node_modules/.bin of the project (without one, of the start
+ * folder), or in an absolute PATH folder. Only for saying what is wrong;
+ * nothing found here is started.
+ */
+export async function isRefusedProgram(
+  name: string,
+  options: StartOptions,
+): Promise<boolean> {
+  if ((await findProgram(name, options)) !== null) return false;
+  const windows = (options.platform ?? process.platform) === "win32";
+  const env = options.env ?? process.env;
+  const separator = windows ? ";" : delimiter;
+  const own = join(
+    options.project ?? options.startFolder,
+    "node_modules",
+    ".bin",
+  );
+  const folders = (pathValue(env) ?? "")
+    .split(separator)
+    .map((part) => (windows ? stripQuotes(part) : part))
+    .filter((entry) => isAbsoluteFolder(entry, windows));
+  const suffixes = windows ? suffixesFor(name, env) : [""];
+  for (const folder of [own, ...folders]) {
+    for (const suffix of suffixes) {
+      if (await isExecutableFile(join(folder, name + suffix), windows))
+        return true;
+    }
+  }
+  // In the project's own .bin a file counts also when it cannot be run.
+  return exists(join(own, name));
 }
 
 function executableNotFound(command: string): NodeJS.ErrnoException {
@@ -418,9 +576,9 @@ export function startRefusal(error: unknown): string | null {
     : null;
 }
 
-function isFile(path: string): boolean {
+async function isFile(path: string): Promise<boolean> {
   try {
-    return statSync(path).isFile();
+    return (await stat(path)).isFile();
   } catch {
     return false;
   }
@@ -438,10 +596,11 @@ function namedFile(body: string, extension: string): string | null {
 
 const NODE_ENTRY = '(?:\\.(?:c?js|mjs)|(?:^|\\\\)[^"\\r\\n%\\\\.]+)';
 
-/** The Node program that a command file starts, and the command file that names it. */
+/** The Node program that a command file starts, and every command file on the
+ * way to it, the first one included. */
 interface NodeEntry {
   readonly entry: string;
-  readonly commandFile: string;
+  readonly commandFiles: readonly string[];
 }
 
 /**
@@ -450,21 +609,25 @@ interface NodeEntry {
  * never from the current folder. Null when the file names none or the named
  * file does not exist.
  */
-function resolveNodeEntry(commandPath: string): NodeEntry | null {
+async function resolveNodeEntry(
+  commandPath: string,
+): Promise<NodeEntry | null> {
   let commandFile = commandPath;
+  const commandFiles: string[] = [];
   for (let step = 0; step < MAX_COMMAND_FILE_STEPS; step += 1) {
     const folder = dirname(commandFile);
     let body: string;
     try {
-      body = readFileSync(commandFile, "utf8");
+      body = await readFile(commandFile, "utf8");
     } catch {
       return null;
     }
+    commandFiles.push(commandFile);
     if (/\bnode(?:\.exe)?\b/i.test(body)) {
       const named = namedFile(body, NODE_ENTRY);
       if (named !== null) {
         const entry = join(folder, ...named.split("\\"));
-        return isFile(entry) ? { entry, commandFile } : null;
+        return (await isFile(entry)) ? { entry, commandFiles } : null;
       }
     }
     const next = namedFile(body, "\\.(?:cmd|bat)");
@@ -484,11 +647,11 @@ function resolveNodeEntry(commandPath: string): NodeEntry | null {
  * with `NoDefaultCurrentDirectoryInExePath=1` added and the same cleaned
  * PATH the lookup used.
  */
-export function planStart(
+export async function planStart(
   command: string,
   args: readonly string[],
   options: StartOptions,
-): StartPlan {
+): Promise<StartPlan> {
   const platform = options.platform ?? process.platform;
   const windows = platform === "win32";
   const env = options.env ?? process.env;
@@ -497,35 +660,26 @@ export function planStart(
       `cannot start ${JSON.stringify(command)}: the tracker starts a program only by its name on PATH, never by a path. Nothing was started.`,
     );
   }
-  let start = options.startFolder;
-  try {
-    start = realpathSync.native(start);
-  } catch {
-    // Not resolvable: the lookup below then finds nothing.
-  }
-  if (isDiskRoot(start)) {
-    throw startRefused(
-      `cannot start ${command}: the tracker was started in ${start}, the root of a disk, so it cannot tell the project's own programs from any other. Nothing was started. Start it in a project folder.`,
-    );
-  }
-  const found = findProgram(command, options);
+  const found = await findProgram(command, options);
   if (found === null) throw executableNotFound(command);
   if (windows && /\.(?:cmd|bat)$/i.test(found)) {
-    const named = resolveNodeEntry(found);
+    const named = await resolveNodeEntry(found);
     if (named === null) {
       throw startRefused(
         `cannot start ${found}: it names no Node program, and the tracker never runs a command file through a shell. Nothing was started. Install ${basename(found).replace(/\.(?:cmd|bat)$/i, "")} with npm, or put its .exe on PATH.`,
       );
     }
-    if (!mayStartFrom(named.entry, "file", options)) {
-      throw startRefused(
-        `cannot start ${found}: the Node program it names is in the project or in the node_modules/.bin of a folder above. Nothing was started.`,
-      );
+    for (const file of [...named.commandFiles, named.entry]) {
+      if (!(await mayStartFrom(file, "file", options))) {
+        throw startRefused(
+          `cannot start ${found}: it leads to a file in the project, directly in the start folder, or in the node_modules/.bin of the start folder or of a folder above. Nothing was started.`,
+        );
+      }
     }
     const node = options.node ?? process.execPath;
     return {
-      argv: [node, realpathSync.native(named.entry), ...args],
-      env: startEnvironment(env, options),
+      argv: [node, await realpath(named.entry), ...args],
+      env: await startEnvironment(env, options),
     };
   }
   if (windows && !/\.exe$/i.test(found)) {
@@ -535,13 +689,13 @@ export function planStart(
   }
   // A Node program is started by the tracker's own Node, never by whichever
   // `node` its first line would pick.
-  const nodeOptions = windows ? null : nodeShebang(found);
+  const nodeOptions = windows ? null : await nodeShebang(found);
   if (nodeOptions !== null) {
     const node = options.node ?? process.execPath;
     return {
-      argv: [node, ...nodeOptions, realpathSync.native(found), ...args],
-      env: startEnvironment(env, options),
+      argv: [node, ...nodeOptions, await realpath(found), ...args],
+      env: await startEnvironment(env, options),
     };
   }
-  return { argv: [found, ...args], env: startEnvironment(env, options) };
+  return { argv: [found, ...args], env: await startEnvironment(env, options) };
 }
