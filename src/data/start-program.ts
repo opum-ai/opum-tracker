@@ -11,19 +11,24 @@
  *   - a program is started by its full path, never through a shell;
  *   - a Windows command file is only read, to find the Node program behind it;
  *     without one, nothing is started;
- *   - the Node that runs the program is the Node that runs the tracker, so the
- *     project cannot influence which one is used;
+ *   - the Node that runs the program is the Node that runs the tracker, on
+ *     every system, so the project cannot influence which one is used;
  *   - a program that is not a Node program is started by its full path; on
  *     Windows only an `.exe`;
+ *   - a program, or the Node file behind a command file, whose real path is in
+ *     the project is not started;
  *   - the started program gets the same cleaned PATH and
  *     `NoDefaultCurrentDirectoryInExePath=1`.
  */
 
 import {
   accessSync,
+  closeSync,
   constants,
   lstatSync,
+  openSync,
   readFileSync,
+  readSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -102,25 +107,24 @@ function comparable(path: string, windows: boolean): string {
   return windows ? path.toLowerCase() : path;
 }
 
-/** The project's real path, so a link that leads into it still counts as it. */
-function realProjectPath(options: StartOptions): string {
-  return realpathSync(options.project);
-}
-
-/** False when the folder is the project or inside it, also through a link. */
-function outsideProject(folder: string, options: StartOptions): boolean {
-  let realFolder: string;
+/**
+ * False when the path is the project or inside it, also through a link. Both
+ * sides are the system's own spelling of the real path, so another spelling of
+ * the same folder (upper or lower case, a Windows short name) still counts.
+ */
+function outsideProject(path: string, options: StartOptions): boolean {
+  let realPath: string;
   let realProject: string;
   try {
-    realFolder = realpathSync(folder);
-    realProject = realProjectPath(options);
+    realPath = realpathSync.native(path);
+    realProject = realpathSync.native(options.project);
   } catch {
-    // A folder that cannot be resolved cannot be proven outside the project.
+    // A path that cannot be resolved cannot be proven outside the project.
     return false;
   }
   const windows = (options.platform ?? process.platform) === "win32";
   const base = comparable(realProject, windows);
-  const candidate = comparable(realFolder, windows);
+  const candidate = comparable(realPath, windows);
   // The real paths follow the host's separator; the host's `sep` splits them.
   return candidate !== base && !candidate.startsWith(`${base}${sep}`);
 }
@@ -216,8 +220,52 @@ function isExecutableFile(candidate: string, windows: boolean): boolean {
   }
 }
 
+/** False when the program found is, behind its links, in the project. */
+function isProgramOutsideProject(
+  candidate: string,
+  windows: boolean,
+  options: StartOptions,
+): boolean {
+  try {
+    realpathSync.native(candidate);
+  } catch {
+    // The Windows store link cannot be followed; its folder already counted.
+    return windows;
+  }
+  return outsideProject(candidate, options);
+}
+
 /**
- * Find a program on PATH and return its full path, or null. Only absolute
+ * Whether the first line of a program names Node: `#!/usr/bin/env node` or a
+ * path ending in node. Returns the options written there, or null.
+ */
+function nodeShebang(path: string): readonly string[] | null {
+  const head = Buffer.alloc(512);
+  let length: number;
+  try {
+    const file = openSync(path, "r");
+    try {
+      length = readSync(file, head, 0, head.length, 0);
+    } finally {
+      closeSync(file);
+    }
+  } catch {
+    return null;
+  }
+  const line = head.toString("utf8", 0, length).split("\n")[0] ?? "";
+  if (!line.startsWith("#!")) return null;
+  const words = line.slice(2).trim().split(/\s+/);
+  let interpreter = words.shift() ?? "";
+  if (posix.basename(interpreter) === "env") {
+    if (words[0] === "-S") words.shift();
+    interpreter = words.shift() ?? "";
+  }
+  return posix.basename(interpreter) === "node" ? words : null;
+}
+
+/**
+ * Find a program on PATH and return its full path, or null. A program whose
+ * real path is in the project is never a hit. Only absolute
  * PATH folders outside the project are read, so the current folder counts
  * only when it stands on PATH as an absolute path outside the project. On
  * Windows the PATHEXT extensions narrowed to .exe, .cmd and .bat are tried in
@@ -233,7 +281,11 @@ export function findProgram(
   for (const directory of allowedPathDirectories(env, options)) {
     for (const suffix of suffixes) {
       const candidate = join(directory, name + suffix);
-      if (isExecutableFile(candidate, windows)) return candidate;
+      if (
+        isExecutableFile(candidate, windows) &&
+        isProgramOutsideProject(candidate, windows, options)
+      )
+        return candidate;
     }
   }
   return null;
@@ -352,9 +404,14 @@ export function planStart(
         `cannot start ${found}: it names no Node program, and the tracker never runs a command file through a shell. Nothing was started. Install ${basename(found).replace(/\.(?:cmd|bat)$/i, "")} with npm, or put its .exe on PATH.`,
       );
     }
+    if (!outsideProject(named.entry, options)) {
+      throw startRefused(
+        `cannot start ${found}: the Node program it names is in the project. Nothing was started.`,
+      );
+    }
     const node = options.node ?? process.execPath;
     return {
-      argv: [node, named.entry, ...args],
+      argv: [node, realpathSync.native(named.entry), ...args],
       env: startEnvironment(env, options),
     };
   }
@@ -362,6 +419,16 @@ export function planStart(
     throw startRefused(
       `cannot start ${found}: on Windows the tracker starts only a Node program or an .exe. Nothing was started.`,
     );
+  }
+  // A Node program is started by the tracker's own Node, never by whichever
+  // `node` its first line would pick.
+  const nodeOptions = windows ? null : nodeShebang(found);
+  if (nodeOptions !== null) {
+    const node = options.node ?? process.execPath;
+    return {
+      argv: [node, ...nodeOptions, realpathSync.native(found), ...args],
+      env: startEnvironment(env, options),
+    };
   }
   return { argv: [found, ...args], env: startEnvironment(env, options) };
 }

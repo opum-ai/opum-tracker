@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -180,12 +181,120 @@ test.skipIf(process.platform === "win32")(
     const args = ["--root", "a folder with spaces", 'quote"amp&percent%', ""];
     for (const name of NAMES) {
       const plan = planStart(name, args, { ...baseOptions(work), env });
-      expect(plan.argv[0]).toBe(join(work.outside, name));
+      expect(plan.argv[0]).toBe(process.execPath);
+      expect(plan.argv[1]).toBe(realpathSync.native(join(work.outside, name)));
       const result = runPlan(plan);
       expect(result.status).toBe(0);
       expect(markerLines(work.markers[name] ?? "")).toEqual([
         JSON.stringify(args),
       ]);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a link in a folder outside the project to a program inside it is not started",
+  () => {
+    const work = scene();
+    const linked = join(work.root, "linked");
+    mkdirSync(linked);
+    for (const name of NAMES) {
+      symlinkSync(join(work.project, "bin", name), join(linked, name));
+    }
+    const options = { ...baseOptions(work), env: { PATH: linked } };
+    for (const name of NAMES) {
+      expect(findProgram(name, options), name).toBeNull();
+      expect(() => planStart(name, [], options)).toThrow(/not found/);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "on Windows a command file that names a Node file leading into the project starts nothing",
+  () => {
+    const work = scene();
+    const dir = tempDir("otrk18-win-");
+    writeFileSync(
+      join(dir, "fake.CMD"),
+      '"%_prog%"  "%dp0%\\fake.js" %*\r\nnode\r\n',
+    );
+    writeFileSync(join(work.project, "entry.js"), "");
+    symlinkSync(join(work.project, "entry.js"), join(dir, "fake.js"));
+    let thrown: unknown;
+    try {
+      planStart("fake", [], {
+        platform: "win32",
+        project: work.project,
+        env: { Path: dir, PATHEXT: ".CMD" },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(startRefusal(thrown)).toContain("Nothing was started");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a Node program is started by the Node that runs Tracker: another node first on PATH is not used, and none is needed",
+  () => {
+    const work = scene();
+    const other = join(work.root, "other");
+    const programs = join(work.root, "programs");
+    const otherMarker = join(work.root, "started-other-node.txt");
+    const marker = join(work.root, "started-program.txt");
+    writeFake(other, "node", otherMarker);
+    for (const [name, line] of [
+      ["by-env", "#!/usr/bin/env node"],
+      ["by-path", "#!/nowhere/bin/node"],
+    ] as const) {
+      mkdirSync(programs, { recursive: true });
+      writeFileSync(
+        join(programs, name),
+        `${line}\nrequire("node:fs").appendFileSync(${JSON.stringify(marker)}, "ran\\n");\n`,
+      );
+      chmodSync(join(programs, name), 0o755);
+    }
+    for (const path of [pathWith([other, programs]), programs]) {
+      for (const name of ["by-env", "by-path"]) {
+        rmSync(marker, { force: true });
+        const plan = planStart(name, [], {
+          ...baseOptions(work),
+          env: { PATH: path },
+        });
+        expect(plan.argv[0]).toBe(process.execPath);
+        expect(runPlan(plan).status, `${name} with ${path}`).toBe(0);
+        expect(markerLines(marker)).toEqual(["ran"]);
+        expect(markerLines(otherMarker)).toEqual([]);
+      }
+    }
+  },
+);
+
+/** True when the disk the tests write to takes another spelling in upper or
+ * lower case for the same folder. */
+function diskIgnoresCase(): boolean {
+  const dir = tempDir("otrk18-case-");
+  mkdirSync(join(dir, "probe"));
+  return existsSync(join(dir, "PROBE"));
+}
+
+test.skipIf(!diskIgnoresCase())(
+  "upper and lower case: another spelling of the project is the project (skipped when the disk tells case apart)",
+  () => {
+    const work = scene();
+    const shouting = join(work.root, "PROJECT", "bin");
+    for (const [project, entry] of [
+      [work.project, shouting],
+      [join(work.root, "PROJECT"), join(work.project, "bin")],
+    ] as const) {
+      for (const name of NAMES) {
+        const file = process.platform === "win32" ? `${name}.EXE` : name;
+        writeFake(join(work.project, "bin"), file, work.markers[name] ?? "");
+        expect(
+          findProgram(name, { project, env: { PATH: entry } }),
+          `${name} in ${entry} for ${project}`,
+        ).toBeNull();
+      }
     }
   },
 );
@@ -271,7 +380,7 @@ test("on Windows a command file is read for the Node program behind it, which Tr
   });
   // The Node that runs the tracker starts the entry, never the node.exe beside it.
   expect(plan.argv[0]).toBe(trackerNode);
-  expect(plan.argv[1]).toBe(join(dir, "fake.js"));
+  expect(plan.argv[1]).toBe(realpathSync.native(join(dir, "fake.js")));
   expect(plan.argv[2]).toBe('a&b%c"d');
 });
 
