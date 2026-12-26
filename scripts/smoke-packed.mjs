@@ -40,7 +40,15 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -102,9 +110,8 @@ let ts;
 try {
   ts = (
     await import(
-      pathToFileURL(
-        assertTypescriptUnder(root, resolveTypescriptPath(root)),
-      ).href
+      pathToFileURL(assertTypescriptUnder(root, resolveTypescriptPath(root)))
+        .href
     )
   ).default;
 } catch (error) {
@@ -142,10 +149,14 @@ export function importSpecifiersOf(source, label = "<source>", options = {}) {
     ts.ScriptKind.TS,
   );
   if (!Array.isArray(file.parseDiagnostics))
-    throw new Error(`${label}: typescript no longer exposes parseDiagnostics; refusing`);
+    throw new Error(
+      `${label}: typescript no longer exposes parseDiagnostics; refusing`,
+    );
   if (file.parseDiagnostics.length > 0) {
     const position = Math.max(0, file.parseDiagnostics[0].start ?? 0);
-    throw new Error(`${label}:${position}: a parse error, so the scan cannot classify the file`);
+    throw new Error(
+      `${label}:${position}: a parse error, so the scan cannot classify the file`,
+    );
   }
   const found = [];
   const allowedCallees = new Set();
@@ -156,13 +167,19 @@ export function importSpecifiersOf(source, label = "<source>", options = {}) {
     if (ts.isImportDeclaration(node)) {
       const specifier = node.moduleSpecifier;
       if (!ts.isStringLiteral(specifier))
-        refuse(node, "a module specifier that is not a string literal the scan cannot classify");
+        refuse(
+          node,
+          "a module specifier that is not a string literal the scan cannot classify",
+        );
       found.push(specifier.text);
     } else if (ts.isExportDeclaration(node)) {
       const specifier = node.moduleSpecifier;
       if (specifier !== undefined) {
         if (!ts.isStringLiteral(specifier))
-          refuse(node, "a module specifier that is not a string literal the scan cannot classify");
+          refuse(
+            node,
+            "a module specifier that is not a string literal the scan cannot classify",
+          );
         found.push(specifier.text);
       }
     } else if (ts.isImportEqualsDeclaration(node)) {
@@ -170,16 +187,24 @@ export function importSpecifiersOf(source, label = "<source>", options = {}) {
     } else if (ts.isCallExpression(node)) {
       const callee = node.expression;
       const dynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword;
-      const literalRequire = ts.isIdentifier(callee) && callee.text === "require";
+      const literalRequire =
+        ts.isIdentifier(callee) && callee.text === "require";
       if (dynamicImport || literalRequire) {
         const [argument, ...extra] = node.arguments;
-        if (extra.length > 0 || argument === undefined || !ts.isStringLiteral(argument))
+        if (
+          extra.length > 0 ||
+          argument === undefined ||
+          !ts.isStringLiteral(argument)
+        )
           refuse(
             node,
             `a non-literal ${dynamicImport ? "import" : "require"}( call, which the scan cannot classify`,
           );
         if (literalRequire && !allowLiteralRequire)
-          refuse(node, "a require call, which the scan allows nowhere in the shipped sources");
+          refuse(
+            node,
+            "a require call, which the scan allows nowhere in the shipped sources",
+          );
         found.push(argument.text);
         allowedCallees.add(callee);
       }
@@ -194,7 +219,12 @@ export function importSpecifiersOf(source, label = "<source>", options = {}) {
 }
 
 /** `node:` builtins and relative paths are allowed; bare specifiers must be declared. */
-export function isAllowedSpecifier(specifier, fromFile, packageDir, dependencies) {
+export function isAllowedSpecifier(
+  specifier,
+  fromFile,
+  packageDir,
+  dependencies,
+) {
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     const target = resolve(dirname(fromFile), specifier);
     return target === packageDir || target.startsWith(packageDir + sep);
@@ -203,7 +233,9 @@ export function isAllowedSpecifier(specifier, fromFile, packageDir, dependencies
   // A bare specifier names a package (or a subpath of one): its first path
   // component, or scope/name pair, must be declared.
   const parts = specifier.split("/");
-  const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+  const name = specifier.startsWith("@")
+    ? parts.slice(0, 2).join("/")
+    : parts[0];
   return Object.hasOwn(dependencies, name);
 }
 
@@ -214,21 +246,36 @@ export function isAllowedSpecifier(specifier, fromFile, packageDir, dependencies
 export function declaredDependencies(manifest) {
   for (const field of OTHER_DEPENDENCY_FIELDS) {
     const value = manifest[field];
-    if (value !== undefined && value !== null && typeof value === "object" && Object.keys(value).length > 0)
-      throw new Error(`the packed manifest declares ${field}; tracker allows no ${field}`);
+    if (
+      value !== undefined &&
+      value !== null &&
+      typeof value === "object" &&
+      Object.keys(value).length > 0
+    )
+      throw new Error(
+        `the packed manifest declares ${field}; tracker allows no ${field}`,
+      );
     if (value !== undefined && value !== null && typeof value !== "object")
-      throw new Error(`the packed manifest's ${field} is not an object; refusing`);
+      throw new Error(
+        `the packed manifest's ${field} is not an object; refusing`,
+      );
   }
   const raw = manifest.dependencies;
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== "object" || Array.isArray(raw))
-    throw new Error("the packed manifest's dependencies is not an object; refusing");
+    throw new Error(
+      "the packed manifest's dependencies is not an object; refusing",
+    );
   const dependencies = {};
   for (const [name, version] of Object.entries(raw)) {
     if (!ALLOWED_DEPENDENCIES.includes(name))
-      throw new Error(`the packed manifest declares the dependency ${JSON.stringify(name)}, which is not an allowed tracker runtime dependency`);
+      throw new Error(
+        `the packed manifest declares the dependency ${JSON.stringify(name)}, which is not an allowed tracker runtime dependency`,
+      );
     if (typeof version !== "string")
-      throw new Error(`the packed manifest's dependency ${JSON.stringify(name)} version is not a string; refusing`);
+      throw new Error(
+        `the packed manifest's dependency ${JSON.stringify(name)} version is not a string; refusing`,
+      );
     dependencies[name] = version;
   }
   return dependencies;
@@ -236,25 +283,36 @@ export function declaredDependencies(manifest) {
 
 /**
  * Pure scan of an extracted package directory: only the allowed dependencies
- * are declared, the entry file `src/bin/opum-tracker.ts` carries
- * `#!/usr/bin/env node`, and every import in the shipped sources is relative,
- * a node: builtin, or a declared dependency. Returns the number of source
- * files scanned so a caller can refuse a zero-input pass.
+ * are declared, the entry file `dist/bin/opum-tracker.js` carries
+ * `#!/usr/bin/env node`, and every import in the compiled files is relative,
+ * a node: builtin, or a declared dependency. Returns the number of files
+ * scanned so a caller can refuse a zero-input pass.
  */
 export function scanPackedTree(packageDir) {
   const dir = resolve(packageDir);
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const dependencies = declaredDependencies(manifest);
-  const entry = readFileSync(join(dir, "src", "bin", "opum-tracker.ts"), "utf8")
+  const entry = readFileSync(
+    join(dir, "dist", "bin", "opum-tracker.js"),
+    "utf8",
+  )
     .split("\n")[0]
     .replace(/\r$/, "");
   if (entry !== ALLOWED_NODE_HASHBANG)
-    throw new Error(`src/bin/opum-tracker.ts's hashbang is ${JSON.stringify(entry)}, expected ${JSON.stringify(ALLOWED_NODE_HASHBANG)}`);
-  const sources = filesUnder(dir).filter((file) => /\.(c|m)?[jt]sx?$/.test(file));
-  if (sources.length === 0) throw new Error("the packed tree has no source files");
+    throw new Error(
+      `dist/bin/opum-tracker.js's hashbang is ${JSON.stringify(entry)}, expected ${JSON.stringify(ALLOWED_NODE_HASHBANG)}`,
+    );
+  const sources = filesUnder(dir).filter((file) =>
+    /\.(c|m)?[jt]sx?$/.test(file),
+  );
+  if (sources.length === 0)
+    throw new Error("the packed tree has no compiled files");
   for (const file of sources) {
     const label = relative(dir, file).split(sep).join("/");
-    for (const specifier of importSpecifiersOf(readFileSync(file, "utf8"), label)) {
+    for (const specifier of importSpecifiersOf(
+      readFileSync(file, "utf8"),
+      label,
+    )) {
       if (!isAllowedSpecifier(specifier, file, dir, dependencies)) {
         throw new Error(
           `${label}: loads ${JSON.stringify(specifier)}, which is not a relative file inside the package, a node: builtin, or a declared dependency`,
@@ -286,18 +344,28 @@ export function assertPackedTree(packageDir) {
  * install refuses: the smoke must not fetch from the network or silently skip
  * a dependency.
  */
-export function linkPackedDependencies(packageDir, sourceNodeModules, manifest) {
+export function linkPackedDependencies(
+  packageDir,
+  sourceNodeModules,
+  manifest,
+) {
   const dependencies = declaredDependencies(manifest);
   const target = join(resolve(packageDir), "..", "node_modules");
   mkdirSync(target, { recursive: true });
   for (const [name, range] of Object.entries(dependencies)) {
     const installed = join(sourceNodeModules, ...name.split("/"));
     if (!existsSync(installed))
-      throw new Error(`the declared dependency ${name} is not installed in ${sourceNodeModules}; run the repository install before this smoke`);
-    const installedVersion = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).version;
+      throw new Error(
+        `the declared dependency ${name} is not installed in ${sourceNodeModules}; run the repository install before this smoke`,
+      );
+    const installedVersion = JSON.parse(
+      readFileSync(join(installed, "package.json"), "utf8"),
+    ).version;
     const expected = range.replace(/^[~^=v]/, "");
     if (installedVersion !== expected)
-      throw new Error(`the installed ${name} is ${JSON.stringify(installedVersion)}, but the packed manifest declares ${JSON.stringify(range)}; refusing to smoke mismatched bytes`);
+      throw new Error(
+        `the installed ${name} is ${JSON.stringify(installedVersion)}, but the packed manifest declares ${JSON.stringify(range)}; refusing to smoke mismatched bytes`,
+      );
     const link = join(target, ...name.split("/"));
     mkdirSync(dirname(link), { recursive: true });
     try {
@@ -346,7 +414,7 @@ export function runPackedBin(packageDir, args) {
     );
   return spawnSync(
     node,
-    [join(packageDir, "bin", "opum-tracker.cjs"), ...args],
+    [join(packageDir, "dist", "bin", "opum-tracker.js"), ...args],
     {
       cwd: packageDir,
       env: { ...process.env },
@@ -379,8 +447,13 @@ export function verifyPackedBin(packageDir, version) {
  */
 export function verifyPackedTarball(tarball, packageDir) {
   const { manifest, entries } = readCandidateTarball(readFileSync(tarball));
-  const extracted = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-  if (manifest.name !== extracted.name || manifest.version !== extracted.version)
+  const extracted = JSON.parse(
+    readFileSync(join(packageDir, "package.json"), "utf8"),
+  );
+  if (
+    manifest.name !== extracted.name ||
+    manifest.version !== extracted.version
+  )
     throw new Error(
       `the strict reader read ${manifest.name}@${manifest.version} from the packed tarball, but the extracted manifest is ${extracted.name}@${extracted.version}`,
     );
@@ -389,14 +462,21 @@ export function verifyPackedTarball(tarball, packageDir) {
   const extractedPaths = extractedFiles
     .map((file) => `package/${relative(packageDir, file).split(sep).join("/")}`)
     .sort();
-  if (readerPaths.length !== extractedPaths.length || readerPaths.some((path, index) => path !== extractedPaths[index]))
-    throw new Error(`the strict reader sees [${readerPaths}], but tar extracted [${extractedPaths}]`);
+  if (
+    readerPaths.length !== extractedPaths.length ||
+    readerPaths.some((path, index) => path !== extractedPaths[index])
+  )
+    throw new Error(
+      `the strict reader sees [${readerPaths}], but tar extracted [${extractedPaths}]`,
+    );
   const readerSizes = new Map(entries.map((entry) => [entry.name, entry.size]));
   for (const file of extractedFiles) {
     const path = `package/${relative(packageDir, file).split(sep).join("/")}`;
     const actual = statSync(file).size;
     if (readerSizes.get(path) !== actual)
-      throw new Error(`the strict reader reads ${readerSizes.get(path)} bytes for ${path}, but tar extracted ${actual} bytes`);
+      throw new Error(
+        `the strict reader reads ${readerSizes.get(path)} bytes for ${path}, but tar extracted ${actual} bytes`,
+      );
   }
   return entries.length;
 }
@@ -414,17 +494,30 @@ async function main() {
       { cwd: root, maxBuffer: 8 * 1024 * 1024, env: isolateNpmEnv() },
     );
     const parsed = JSON.parse(stdout);
-    const [entry] = Array.isArray(parsed) ? parsed : Object.values(parsed ?? {});
+    const [entry] = Array.isArray(parsed)
+      ? parsed
+      : Object.values(parsed ?? {});
     if (!entry?.filename) throw new Error("npm pack reported no tarball");
-    const { stdout: npmOut } = await execFile("npm", ["--version"], { env: isolateNpmEnv() });
+    const { stdout: npmOut } = await execFile("npm", ["--version"], {
+      env: isolateNpmEnv(),
+    });
     const npmVersion = npmOut.trim();
     await execFile("tar", ["-xzf", join(out, entry.filename), "-C", extracted]);
     const packageDir = join(extracted, "package");
 
-    const readerEntries = verifyPackedTarball(join(out, entry.filename), packageDir);
+    const readerEntries = verifyPackedTarball(
+      join(out, entry.filename),
+      packageDir,
+    );
     const sourceFiles = assertPackedTree(packageDir);
-    const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-    const linked = linkPackedDependencies(packageDir, join(root, "node_modules"), manifest);
+    const manifest = JSON.parse(
+      readFileSync(join(packageDir, "package.json"), "utf8"),
+    );
+    const linked = linkPackedDependencies(
+      packageDir,
+      join(root, "node_modules"),
+      manifest,
+    );
     verifyPackedBin(packageDir, manifest.version);
     process.stdout.write(
       `packed smoke OK: ${entry.filename}, ${sourceFiles} source files, ${readerEntries} reader entries, ${linked} dependencies linked, npm ${npmVersion}, packed entry printed ${manifest.version}\n`,

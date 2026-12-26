@@ -4,7 +4,8 @@
     "includes": [
       "src/**/*.ts",
       "test/**/*.ts",
-      "bin/**/*.ts",
+      "scripts/**/*.mjs",
+      "*.ts",
       "*.json",
       "!.claude"
     ]
@@ -19,5 +20,13 @@
     "rules": {
       "preset": "recommended"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["scripts/**/*.mjs"],
+      "linter": {
+        "enabled": false
+      }
+    }
+  ]
 }

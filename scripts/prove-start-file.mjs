@@ -109,7 +109,9 @@ function nodeOnlyEnvironment(home, extraPath) {
   for (const key of Object.keys(env)) {
     if (key.toLowerCase() === "path") delete env[key];
   }
-  env.PATH = [extraPath, nodeDir].filter((entry) => entry !== "").join(delimiter);
+  env.PATH = [extraPath, nodeDir]
+    .filter((entry) => entry !== "")
+    .join(delimiter);
   env.HOME = home;
   if (process.platform === "win32") env.USERPROFILE = home;
   return env;
@@ -214,15 +216,20 @@ function packAndInstall(work) {
     "--no-fund",
     tarball,
   ]);
+  // npm's global layout: lib/node_modules on POSIX, node_modules on Windows.
+  const packageRoot = join(
+    prefix,
+    process.platform === "win32" ? "node_modules" : "lib",
+    "node_modules",
+  );
   const manifest = JSON.parse(
     readFileSync(
-      join(prefix, "node_modules", "@opum-ai", "tracker", "package.json"),
+      join(packageRoot, "@opum-ai", "tracker", "package.json"),
       "utf8",
     ),
   );
   const bin = join(
-    prefix,
-    "node_modules",
+    packageRoot,
     "@opum-ai",
     "tracker",
     manifest.bin["opum-tracker"].replace(/^\.\//, ""),
@@ -266,7 +273,8 @@ function installPublishedCommands(work) {
   );
   runNpm(["install", "--prefix", tools, "--ignore-scripts", probe]);
 
-  const toolsBin = process.platform === "win32" ? tools : join(tools, "bin");
+  // A local --prefix install links the commands into node_modules/.bin.
+  const toolsBin = join(tools, "node_modules", ".bin");
   for (const name of [
     "opum-tasks",
     "opum-context",
@@ -297,7 +305,7 @@ function installFakeShells(work) {
   return { dir, marker };
 }
 
-export function main() {
+export async function main() {
   // The prefix folder's name carries a space on purpose (spec test 19).
   const work = mkdtempSync(join(tmpdir(), "opum tracker start-file-"));
   try {
@@ -311,11 +319,10 @@ export function main() {
 
     // Spec test 18, first part: Node, no Bun on PATH, and the page.
     const pageEnv = nodeOnlyEnvironment(home, "");
-    const version = run(
-      process.execPath,
-      [bin, "--version"],
-      { env: pageEnv, cwd: work },
-    );
+    const version = run(process.execPath, [bin, "--version"], {
+      env: pageEnv,
+      cwd: work,
+    });
     if (version.status !== 0 || version.stdout.trim() !== manifest.version)
       throw new Error(
         `the packed program printed ${JSON.stringify(version.stdout.trim())} (exit ${version.status}), expected ${JSON.stringify(manifest.version)}`,
@@ -351,13 +358,18 @@ export function main() {
       await stopPackedProgram(served.child);
     }
     if (!page.includes("OTRK-102"))
-      throw new Error("the packed program's page does not show the fixture task");
+      throw new Error(
+        "the packed program's page does not show the fixture task",
+      );
 
     // Spec test 19: the published commands, found and started by the
     // tracker's own start-program rule.
     const toolsBin = installPublishedCommands(work);
     const { dir: fakeShellDir, marker } = installFakeShells(work);
-    const startEnv = nodeOnlyEnvironment(home, [toolsBin, fakeShellDir].join(delimiter));
+    const startEnv = nodeOnlyEnvironment(
+      home,
+      [toolsBin, fakeShellDir].join(delimiter),
+    );
 
     const startOptions = { project, env: startEnv };
     const tasks = planStart("opum-tasks", ["--version"], startOptions);
@@ -379,7 +391,10 @@ export function main() {
       env: context.env,
       cwd: work,
     });
-    if (contextResult.status !== 0 || contextResult.stdout.trim() !== CONTEXT_VERSION)
+    if (
+      contextResult.status !== 0 ||
+      contextResult.stdout.trim() !== CONTEXT_VERSION
+    )
       throw new Error(
         `opum-context answered exit ${contextResult.status} with ${JSON.stringify(contextResult.stdout.trim())}, expected ${CONTEXT_VERSION}`,
       );

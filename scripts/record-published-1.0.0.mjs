@@ -67,7 +67,9 @@ function cleanEnv(home, work) {
   const nodeDir = dirname(process.execPath);
   for (const dir of [bunDir, nodeDir]) {
     if (existsSync(join(dir, "git")))
-      throw new Error(`git exists in ${dir}; the record must be made without git on PATH`);
+      throw new Error(
+        `git exists in ${dir}; the record must be made without git on PATH`,
+      );
   }
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
@@ -93,7 +95,11 @@ function run(argv, env, work) {
 }
 
 function normalize(text, work, fixtures) {
-  return text.split(fixtures).join(PLACEHOLDER_FIXTURES).split(work).join(PLACEHOLDER_WORK);
+  return text
+    .split(fixtures)
+    .join(PLACEHOLDER_FIXTURES)
+    .split(work)
+    .join(PLACEHOLDER_WORK);
 }
 
 /** Serve, fetch the page, then stop the program. */
@@ -115,7 +121,15 @@ async function recordServe(argv, env, work, fixtures) {
   });
   try {
     const url = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out waiting for the serving line; stdout=${JSON.stringify(stdout)}`)), 30_000);
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `timed out waiting for the serving line; stdout=${JSON.stringify(stdout)}`,
+            ),
+          ),
+        30_000,
+      );
       const onData = () => {
         const match = /Serving (http:\/\/127\.0\.0\.1:\d+\/)/.exec(stdout);
         if (match) {
@@ -126,7 +140,11 @@ async function recordServe(argv, env, work, fixtures) {
       child.stdout.on("data", onData);
       child.once("exit", () => {
         clearTimeout(timer);
-        reject(new Error(`the program exited before serving; stderr=${JSON.stringify(stderr)}`));
+        reject(
+          new Error(
+            `the program exited before serving; stderr=${JSON.stringify(stderr)}`,
+          ),
+        );
       });
     });
     const response = await fetch(url, {
@@ -136,14 +154,19 @@ async function recordServe(argv, env, work, fixtures) {
     if (response.status !== 200) {
       throw new Error(`GET ${url} answered ${response.status}`);
     }
-    const normalized = normalize(stdout.replace(url, `http://127.0.0.1:${PLACEHOLDER_PORT}/`), work, fixtures);
+    const normalized = normalize(
+      stdout.replace(url, `http://127.0.0.1:${PLACEHOLDER_PORT}/`),
+      work,
+      fixtures,
+    );
     return {
       stdout: normalized,
       stderr: normalize(stderr, work, fixtures),
       page,
     };
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGTERM");
   }
 }
 
@@ -179,7 +202,10 @@ async function main() {
         id: "root-not-a-directory",
         argv: ["--root", join(work, "no-such-directory")],
       },
-      { id: "json-legacy", argv: ["--json", "--root", join(fixtures, "legacy")] },
+      {
+        id: "json-legacy",
+        argv: ["--json", "--root", join(fixtures, "legacy")],
+      },
       { id: "json-new", argv: ["--json", "--root", join(fixtures, "new")] },
       { id: "json-both", argv: ["--json", "--root", join(fixtures, "both")] },
       { id: "json-none", argv: ["--json", "--root", join(fixtures, "none")] },
@@ -213,7 +239,10 @@ async function main() {
       });
     }
 
-    const serve = { id: "serve-legacy", argv: ["--root", join(fixtures, "legacy"), "--port", "0"] };
+    const serve = {
+      id: "serve-legacy",
+      argv: ["--root", join(fixtures, "legacy"), "--port", "0"],
+    };
     const served = await recordServe(serve.argv, env, work, fixtures);
 
     const out = join(root, "test", "records", "published-1.0.0");
@@ -224,8 +253,9 @@ async function main() {
     );
     writeFileSync(join(out, "page.html"), served.page);
 
-    const bunVersion = spawnSync(bun, ["--version"], { encoding: "utf8" })
-      .stdout.trim();
+    const bunVersion = spawnSync(bun, ["--version"], {
+      encoding: "utf8",
+    }).stdout.trim();
     writeFileSync(
       join(out, "README.md"),
       [

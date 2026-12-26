@@ -30,7 +30,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 import { isMain } from "./is-main.mjs";
-import { bindCandidateManifest, candidateFilename, readCandidateTarball } from "./candidate-tarball.mjs";
+import {
+  bindCandidateManifest,
+  candidateFilename,
+  readCandidateTarball,
+} from "./candidate-tarball.mjs";
 import { escapeCommand } from "./release-plan.mjs";
 
 // Kept as a re-export so verify-candidate.mjs and the tests can keep importing the
@@ -74,7 +78,8 @@ const fail = (message) => {
   throw new Error(message);
 };
 const string = (value, name) => {
-  if (typeof value !== "string" || value === "") fail(`${name} is empty or not a string`);
+  if (typeof value !== "string" || value === "")
+    fail(`${name} is empty or not a string`);
   return value;
 };
 
@@ -86,18 +91,27 @@ const string = (value, name) => {
  * (the display name), because a display name does not identify the file that ran.
  */
 export function workflowPathFromRef(repository, workflowRef) {
-  if (typeof repository !== "string" || !REPOSITORY.test(repository)) fail(`repository ${JSON.stringify(repository)} is not owner/name`);
+  if (typeof repository !== "string" || !REPOSITORY.test(repository))
+    fail(`repository ${JSON.stringify(repository)} is not owner/name`);
   const ref = string(workflowRef, "workflow_ref");
   const prefix = `${repository}/`;
   if (!ref.startsWith(prefix))
-    fail(`workflow_ref ${JSON.stringify(ref)} does not start with ${JSON.stringify(prefix)} (GITHUB_WORKFLOW_REF is <owner>/<repo>/<path>@<ref>)`);
+    fail(
+      `workflow_ref ${JSON.stringify(ref)} does not start with ${JSON.stringify(prefix)} (GITHUB_WORKFLOW_REF is <owner>/<repo>/<path>@<ref>)`,
+    );
   const rest = ref.slice(prefix.length);
   const at = rest.indexOf("@refs/");
-  if (at === -1) fail(`workflow_ref ${JSON.stringify(ref)} carries no @refs/... suffix`);
+  if (at === -1)
+    fail(`workflow_ref ${JSON.stringify(ref)} carries no @refs/... suffix`);
   const path = rest.slice(0, at);
-  if (!WORKFLOW_REF_SUFFIX.test(rest.slice(at))) fail(`workflow_ref ${JSON.stringify(ref)} has a malformed @refs/... suffix`);
+  if (!WORKFLOW_REF_SUFFIX.test(rest.slice(at)))
+    fail(
+      `workflow_ref ${JSON.stringify(ref)} has a malformed @refs/... suffix`,
+    );
   if (!WORKFLOW_PATH.test(path))
-    fail(`workflow_ref ${JSON.stringify(ref)} does not name one file in .github/workflows with a .yml or .yaml extension (got ${JSON.stringify(path)})`);
+    fail(
+      `workflow_ref ${JSON.stringify(ref)} does not name one file in .github/workflows with a .yml or .yaml extension (got ${JSON.stringify(path)})`,
+    );
   return path;
 }
 
@@ -107,41 +121,68 @@ export function workflowPathFromRef(repository, workflowRef) {
  */
 export function buildCandidateReceipt(input) {
   const repository = string(input.repository, "repository");
-  if (!REPOSITORY.test(repository)) fail(`repository ${JSON.stringify(repository)} is not owner/name`);
+  if (!REPOSITORY.test(repository))
+    fail(`repository ${JSON.stringify(repository)} is not owner/name`);
   const workflow = workflowPathFromRef(repository, input.workflowRef);
   const runId = string(input.runId, "run_id");
-  if (!COUNT.test(runId) || !Number.isSafeInteger(Number(runId))) fail(`run_id ${JSON.stringify(runId)} is not a positive integer`);
+  if (!COUNT.test(runId) || !Number.isSafeInteger(Number(runId)))
+    fail(`run_id ${JSON.stringify(runId)} is not a positive integer`);
   const runAttempt = string(input.runAttempt, "run_attempt");
-  if (!COUNT.test(runAttempt) || !Number.isSafeInteger(Number(runAttempt))) fail(`run_attempt ${JSON.stringify(runAttempt)} is not a positive integer`);
+  if (!COUNT.test(runAttempt) || !Number.isSafeInteger(Number(runAttempt)))
+    fail(`run_attempt ${JSON.stringify(runAttempt)} is not a positive integer`);
   const ref = string(input.ref, "ref");
-  if (ref === "refs/tags" || ref.startsWith("refs/tags/")) fail(`ref ${JSON.stringify(ref)} is a tag; a candidate is dispatched from a named branch ref`);
-  if (!BRANCH.test(ref)) fail(`ref ${JSON.stringify(ref)} is not a named branch ref (refs/heads/<name>)`);
+  if (ref === "refs/tags" || ref.startsWith("refs/tags/"))
+    fail(
+      `ref ${JSON.stringify(ref)} is a tag; a candidate is dispatched from a named branch ref`,
+    );
+  if (!BRANCH.test(ref))
+    fail(
+      `ref ${JSON.stringify(ref)} is not a named branch ref (refs/heads/<name>)`,
+    );
   const sha = string(input.sha, "sha");
-  if (!SHA.test(sha)) fail(`sha ${JSON.stringify(sha)} is not 40 lowercase hex characters`);
+  if (!SHA.test(sha))
+    fail(`sha ${JSON.stringify(sha)} is not 40 lowercase hex characters`);
   const name = string(input.name, "name");
-  if (!NAME.test(name)) fail(`name ${JSON.stringify(name)} is not a scoped package name`);
+  if (!NAME.test(name))
+    fail(`name ${JSON.stringify(name)} is not a scoped package name`);
   const version = string(input.version, "version");
   if (!CANDIDATE_VERSION.test(version))
-    fail(`version ${JSON.stringify(version)} is not 1.0.0 (the exact release version a qualifying candidate packs) or 1.0.0-rc.N (plumbing only)`);
+    fail(
+      `version ${JSON.stringify(version)} is not 1.0.0 (the exact release version a qualifying candidate packs) or 1.0.0-rc.N (plumbing only)`,
+    );
   const tarball = string(input.tarball, "tarball");
   const filename = basename(tarball);
   const expected = candidateFilename(name, version);
-  if (filename !== expected) fail(`tarball ${JSON.stringify(filename)} is not ${JSON.stringify(expected)} for ${name}@${version}`);
+  if (filename !== expected)
+    fail(
+      `tarball ${JSON.stringify(filename)} is not ${JSON.stringify(expected)} for ${name}@${version}`,
+    );
   const integrity = string(input.integrity, "integrity");
-  if (!INTEGRITY.test(integrity)) fail(`integrity ${JSON.stringify(integrity)} is not sha512-<base64>`);
+  if (!INTEGRITY.test(integrity))
+    fail(`integrity ${JSON.stringify(integrity)} is not sha512-<base64>`);
   const attestationId = string(input.attestationId, "attestation_id");
-  if (!ATTESTATION_ID.test(attestationId)) fail(`attestation_id ${JSON.stringify(attestationId)} is not a GitHub attestation id`);
+  if (!ATTESTATION_ID.test(attestationId))
+    fail(
+      `attestation_id ${JSON.stringify(attestationId)} is not a GitHub attestation id`,
+    );
   const rc = string(input.rc, "rc");
-  if (!RC.test(rc) || !Number.isSafeInteger(Number(rc))) fail(`rc ${JSON.stringify(rc)} is not a positive integer (the candidate label N)`);
+  if (!RC.test(rc) || !Number.isSafeInteger(Number(rc)))
+    fail(
+      `rc ${JSON.stringify(rc)} is not a positive integer (the candidate label N)`,
+    );
   let bytes;
   try {
     bytes = readFileSync(tarball);
   } catch (error) {
-    fail(`could not read the tarball ${JSON.stringify(tarball)}: ${error instanceof Error ? error.message : String(error)}`);
+    fail(
+      `could not read the tarball ${JSON.stringify(tarball)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   const computed = sha512Integrity(bytes);
   if (computed !== integrity)
-    fail(`the tarball's ${computed} is not the integrity this run computed (${integrity}); the receipt and the uploaded bytes must agree`);
+    fail(
+      `the tarball's ${computed} is not the integrity this run computed (${integrity}); the receipt and the uploaded bytes must agree`,
+    );
   // OCORE-55: the receipt's identity comes from the packed manifest, not from the
   // caller's flags. Read the tarball strictly and refuse any shape npm's own reader
   // and this one could disagree about, then bind name, version and filename to what
@@ -157,7 +198,15 @@ export function buildCandidateReceipt(input) {
     ref,
     sha,
     rc: Number(rc),
-    tarballs: [{ name: manifest.name, version: manifest.version, filename, integrity: computed, attestation_id: attestationId }],
+    tarballs: [
+      {
+        name: manifest.name,
+        version: manifest.version,
+        filename,
+        integrity: computed,
+        attestation_id: attestationId,
+      },
+    ],
   };
 }
 
@@ -183,14 +232,20 @@ function main(argv) {
       rc: flag("rc"),
     });
     if (out === undefined || out === "") {
-      console.error("usage: candidate-receipt.mjs --repository <owner/name> --workflow-ref <owner/name/.github/workflows/file.yml@refs/...> --run-id <id> --run-attempt <n> --ref <refs/heads/...> --sha <40-hex> --name <@scope/name> --version <1.0.0|1.0.0-rc.N> --tarball <file> --integrity <sha512-...> --attestation-id <id> --rc <n> --out <file>");
+      console.error(
+        "usage: candidate-receipt.mjs --repository <owner/name> --workflow-ref <owner/name/.github/workflows/file.yml@refs/...> --run-id <id> --run-attempt <n> --ref <refs/heads/...> --sha <40-hex> --name <@scope/name> --version <1.0.0|1.0.0-rc.N> --tarball <file> --integrity <sha512-...> --attestation-id <id> --rc <n> --out <file>",
+      );
       return 2;
     }
     writeFileSync(out, `${JSON.stringify(receipt, null, 2)}\n`);
-    console.log(`candidate receipt: ${receipt.tarballs[0].name}@${receipt.tarballs[0].version} ${receipt.tarballs[0].integrity} attestation ${receipt.tarballs[0].attestation_id} at ${receipt.ref} ${receipt.sha}`);
+    console.log(
+      `candidate receipt: ${receipt.tarballs[0].name}@${receipt.tarballs[0].version} ${receipt.tarballs[0].integrity} attestation ${receipt.tarballs[0].attestation_id} at ${receipt.ref} ${receipt.sha}`,
+    );
     return 0;
   } catch (error) {
-    console.error(`::error::${escapeCommand(error instanceof Error ? error.message : error)}`);
+    console.error(
+      `::error::${escapeCommand(error instanceof Error ? error.message : error)}`,
+    );
     return 1;
   }
 }

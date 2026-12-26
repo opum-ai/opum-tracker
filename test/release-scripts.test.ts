@@ -110,14 +110,14 @@ function validManifest(overrides: Record<string, unknown> = {}) {
     version: "1.0.0",
     private: true,
     publishConfig: { access: "public" },
-    bin: { "opum-tracker": "./bin/opum-tracker.cjs" },
-    engines: { bun: ">=1.3.14" },
+    bin: { "opum-tracker": "./dist/bin/opum-tracker.js" },
+    engines: { node: ">=22" },
     license: "MIT",
     repository: {
       type: "git",
       url: "git+https://github.com/opum-ai/opum-tracker.git",
     },
-    files: ["bin/", "src/", "LICENSE", "README.md"],
+    files: ["dist/", "LICENSE", "README.md"],
     ...overrides,
   };
 }
@@ -264,9 +264,20 @@ test("assertManifest accepts dev and release tracker manifests and refuses drift
   expect(() =>
     assertManifest(releaseManifest({ files: ["bin/"] }), { release: "1.0.0" }),
   ).toThrow();
+  expect(() => assertManifest(validManifest({ engines: {} }))).toThrow(
+    /engines\.node/,
+  );
+  expect(() =>
+    assertManifest(validManifest({ engines: { bun: ">=1.3.14" } })),
+  ).toThrow(/engines\.bun/);
+  expect(() =>
+    assertManifest(
+      validManifest({ bin: { "opum-tracker": "./bin/opum-tracker.cjs" } }),
+    ),
+  ).toThrow(/bin/);
 });
 
-test("EXPECTED_FILES is the exact packed set of the repository's shipped sources", () => {
+test("EXPECTED_FILES is the exact packed set of the compiled dist tree", () => {
   const root = join(import.meta.dirname, "..");
   const files: string[] = ["LICENSE", "README.md", "package.json"];
   const walk = (dir: string) => {
@@ -276,7 +287,7 @@ test("EXPECTED_FILES is the exact packed set of the repository's shipped sources
       else files.push(path.slice(root.length + 1));
     }
   };
-  walk(join(root, "src"));
+  walk(join(root, "dist"));
   expect([...EXPECTED_FILES].sort()).toEqual(files.sort());
   expect(() => assertFileList([...EXPECTED_FILES])).not.toThrow();
   expect(() =>
@@ -963,7 +974,7 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
 
   const dir = tempDir("tracker-pack-");
   try {
-    mkdirSync(join(dir, "src", "bin"), { recursive: true });
+    mkdirSync(join(dir, "dist", "bin"), { recursive: true });
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({
@@ -973,31 +984,31 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
       }),
     );
     writeFileSync(
-      join(dir, "src", "bin", "opum-tracker.ts"),
+      join(dir, "dist", "bin", "opum-tracker.js"),
       '#!/usr/bin/env node\nimport { z } from "zod";\n',
     );
     writeFileSync(
-      join(dir, "src", "a.ts"),
+      join(dir, "dist", "a.js"),
       'import { z } from "zod";\nexport const x = 1;\n',
     );
     expect(scanPackedTree(dir)).toBe(2);
 
-    writeFileSync(join(dir, "src", "a.ts"), 'import "left-pad";\n');
+    writeFileSync(join(dir, "dist", "a.js"), 'import "left-pad";\n');
     expect(() => scanPackedTree(dir)).toThrow();
     writeFileSync(
-      join(dir, "src", "a.ts"),
+      join(dir, "dist", "a.js"),
       "const name = 'zod';\nawait import(name);\n",
     );
     expect(() => scanPackedTree(dir)).toThrow();
     writeFileSync(
-      join(dir, "src", "a.ts"),
+      join(dir, "dist", "a.js"),
       "const name = 'zod';\nrequire(name);\n",
     );
     expect(() => scanPackedTree(dir)).toThrow();
-    writeFileSync(join(dir, "src", "a.ts"), "require('zod');\n");
+    writeFileSync(join(dir, "dist", "a.js"), "require('zod');\n");
     expect(() => scanPackedTree(dir)).toThrow(/nowhere in the shipped sources/);
     writeFileSync(
-      join(dir, "src", "a.ts"),
+      join(dir, "dist", "a.js"),
       '// about from "left-pad"\nimport { z } from "zod";\n',
     );
     expect(scanPackedTree(dir)).toBe(2);
@@ -1027,9 +1038,9 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
       }),
     );
 
-    writeFileSync(join(dir, "src", "a.ts"), 'import { z } from "left-pad";\n');
+    writeFileSync(join(dir, "dist", "a.js"), 'import { z } from "left-pad";\n');
     expect(() => scanPackedTree(dir)).toThrow();
-    writeFileSync(join(dir, "src", "a.ts"), 'import { z } from "zod";\n');
+    writeFileSync(join(dir, "dist", "a.js"), 'import { z } from "zod";\n');
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({
@@ -1049,12 +1060,12 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
     );
 
     writeFileSync(
-      join(dir, "src", "bin", "opum-tracker.ts"),
+      join(dir, "dist", "bin", "opum-tracker.js"),
       "#!/usr/bin/env bun\nexport {};\n",
     );
-    expect(() => scanPackedTree(dir)).toThrow(/opum-tracker\.ts/);
+    expect(() => scanPackedTree(dir)).toThrow(/opum-tracker\.js/);
     writeFileSync(
-      join(dir, "src", "bin", "opum-tracker.ts"),
+      join(dir, "dist", "bin", "opum-tracker.js"),
       '#!/usr/bin/env node\nimport { z } from "zod";\n',
     );
     expect(scanPackedTree(dir)).toBe(2);
@@ -1110,7 +1121,7 @@ test("assertPackedTree accepts the exact tracker package tree", () => {
             dependencies: { zod: "4.4.3" },
           }),
         );
-      } else if (path === "src/bin/opum-tracker.ts") {
+      } else if (path === "dist/bin/opum-tracker.js") {
         writeFileSync(join(pkg, path), "#!/usr/bin/env node\nexport {};\n");
       } else {
         writeFileSync(join(pkg, path), "export {};\n");
@@ -1127,7 +1138,7 @@ test("assertPackedTree accepts the exact tracker package tree", () => {
 test("every import in the repository's shipped tracker sources is allowed", () => {
   const root = join(import.meta.dirname, "..");
   const deps = { zod: "4.4.3" };
-  const sources = EXPECTED_FILES.filter((path) => path.endsWith(".ts"));
+  const sources = EXPECTED_FILES.filter((path) => path.endsWith(".js"));
   expect(sources.length).toBeGreaterThan(15);
   for (const path of sources) {
     const file = join(root, path);
@@ -1170,9 +1181,9 @@ test("verifyPackedBin runs the packed entry file under Node and checks its versi
   const work = tempDir("tracker-bin-");
   try {
     const pkg = join(work, "package");
-    mkdirSync(join(pkg, "bin"), { recursive: true });
+    mkdirSync(join(pkg, "dist", "bin"), { recursive: true });
     writeFileSync(
-      join(pkg, "bin", "opum-tracker.cjs"),
+      join(pkg, "dist", "bin", "opum-tracker.js"),
       '#!/usr/bin/env node\nconsole.log("1.0.0");\n',
     );
     const result = runPackedBin(pkg, ["--version"]);

@@ -6,6 +6,9 @@
 // fields the release needs. It writes and publishes nothing: `npm pack
 // --dry-run` builds the file list without producing a tarball, and
 // `--ignore-scripts` keeps a lifecycle hook from running.
+//
+// OTRK-18: the package holds only dist/, README.md, LICENSE and package.json,
+// and the bin points into dist/; run the build before this check.
 import { execFile as execFileCallback } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,41 +22,41 @@ const execFile = promisify(execFileCallback);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /**
- * Exactly the files the published package may contain: every `src/` module,
- * with LICENSE, README.md and package.json. The program's entry is
- * `src/bin/opum-tracker.ts`; every new source module under `src/` appears
- * here too.
+ * Exactly the files the published package may contain: the compiled `dist/`
+ * tree, with LICENSE, README.md and package.json. The program's entry is
+ * `dist/bin/opum-tracker.js`; every new source module under `src/` appears
+ * here as its compiled `dist/` file too.
  */
 export const EXPECTED_FILES = Object.freeze([
   "LICENSE",
   "README.md",
+  "dist/adapters/data-directory.js",
+  "dist/adapters/records/codec.js",
+  "dist/application/current-release.js",
+  "dist/application/decisions.js",
+  "dist/application/issues.js",
+  "dist/application/load-tracker.js",
+  "dist/application/overview.js",
+  "dist/application/planner.js",
+  "dist/application/repository.js",
+  "dist/bin/opum-tracker.js",
+  "dist/cli/error-display.js",
+  "dist/cli/main.js",
+  "dist/data/start-program.js",
+  "dist/domain/data-directory.js",
+  "dist/domain/decision-record.js",
+  "dist/domain/milestone-record.js",
+  "dist/domain/question-record.js",
+  "dist/domain/record-version.js",
+  "dist/domain/task-record.js",
+  "dist/server/render.js",
+  "dist/server/serve.js",
+  "dist/version.js",
   "package.json",
-  "src/adapters/data-directory.ts",
-  "src/adapters/records/codec.ts",
-  "src/application/current-release.ts",
-  "src/application/decisions.ts",
-  "src/application/issues.ts",
-  "src/application/load-tracker.ts",
-  "src/application/overview.ts",
-  "src/application/planner.ts",
-  "src/application/repository.ts",
-  "src/bin/opum-tracker.ts",
-  "src/cli/error-display.ts",
-  "src/cli/main.ts",
-  "src/data/start-program.ts",
-  "src/domain/data-directory.ts",
-  "src/domain/decision-record.ts",
-  "src/domain/milestone-record.ts",
-  "src/domain/question-record.ts",
-  "src/domain/record-version.ts",
-  "src/domain/task-record.ts",
-  "src/server/render.ts",
-  "src/server/serve.ts",
-  "src/version.ts",
 ]);
 
 /** The manifest's `files` allow-list, in its committed order. */
-const DECLARED_FILES = Object.freeze(["bin/", "src/", "LICENSE", "README.md"]);
+const DECLARED_FILES = Object.freeze(["dist/", "LICENSE", "README.md"]);
 
 function sorted(values) {
   return [...values].sort();
@@ -85,7 +88,10 @@ export function assertManifest(manifest, { release } = {}) {
       throw new Error(
         `private is present (${JSON.stringify(manifest.private)}), expected it removed from the release copy`,
       );
-    if (JSON.stringify(manifest.publishConfig) !== JSON.stringify({ access: "public" }))
+    if (
+      JSON.stringify(manifest.publishConfig) !==
+      JSON.stringify({ access: "public" })
+    )
       throw new Error(
         `publishConfig is ${JSON.stringify(manifest.publishConfig)}, expected exactly {"access":"public"} in the release copy`,
       );
@@ -94,10 +100,16 @@ export function assertManifest(manifest, { release } = {}) {
         `version is ${JSON.stringify(manifest.version)}, expected the release version ${JSON.stringify(release)}`,
       );
   }
+  // OTRK-17: the package check fails when engines.node is missing, and a Bun
+  // engine has no place in a package that runs on Node alone.
+  if (manifest.engines?.bun !== undefined)
+    throw new Error(
+      `engines.bun is ${JSON.stringify(manifest.engines.bun)}, expected no Bun engine`,
+    );
   const checks = [
     ["name", manifest.name, "@opum-ai/tracker"],
-    ["bin", manifest.bin, { "opum-tracker": "./bin/opum-tracker.cjs" }],
-    ["engines.bun", manifest.engines?.bun, ">=1.3.14"],
+    ["bin", manifest.bin, { "opum-tracker": "./dist/bin/opum-tracker.js" }],
+    ["engines.node", manifest.engines?.node, ">=22"],
     ["publishConfig.access", manifest.publishConfig?.access, "public"],
     ["license", manifest.license, "MIT"],
     ["repository.type", manifest.repository?.type, "git"],
@@ -134,9 +146,7 @@ async function main() {
   const files = entry.files.map((file) => file?.path);
   assertFileList(files);
 
-  process.stdout.write(
-    `package content OK: ${sorted(files).join(", ")}\n`,
-  );
+  process.stdout.write(`package content OK: ${sorted(files).join(", ")}\n`);
   return 0;
 }
 

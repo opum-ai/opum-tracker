@@ -42,7 +42,7 @@ export function prepareVersionSource(source, version) {
   const line = /^export const VERSION = "[^"]*";$/m;
   if (!line.test(source))
     throw new Error(
-      "src/version.ts carries no `export const VERSION = \"...\";` line; refusing to leave the release copy with a different version than package.json",
+      'src/version.ts carries no `export const VERSION = "...";` line; refusing to leave the release copy with a different version than package.json',
     );
   return source.replace(line, `export const VERSION = "${version}";`);
 }

@@ -8,20 +8,7 @@ Decisions and Planner. It reads, and never writes, Opum Tasks records
 
 ## Requirements
 
-Opum Tracker needs Node 22 or newer and Bun 1.3.14 or newer. Install Bun from
-https://bun.sh:
-
-macOS and Linux:
-
-```sh
-curl -fsSL https://bun.sh/install | bash
-```
-
-Windows PowerShell:
-
-```powershell
-powershell -c "irm bun.sh/install.ps1 | iex"
-```
+Opum Tracker needs Node 22 or newer. Nothing else is required to run it.
 
 ## Install and start
 
@@ -54,13 +41,13 @@ The server answers only `GET /`, for the host `127.0.0.1:<port>` or
 
 ## Development
 
-Bun is pinned by `.bun-version`.
+Node is pinned by `.node-version`.
 
 ```sh
-bun install --frozen-lockfile --ignore-scripts
-bun run typecheck
-bun run lint
-bun test
+npm ci --ignore-scripts
+npm run typecheck
+npm run lint
+npm test
 ```
 
 ## License
