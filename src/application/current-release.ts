@@ -1,6 +1,9 @@
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+
+import { planStart, projectFolder } from "../data/start-program.ts";
 
 /**
  * OTRK-5, ruling 3 (opum-doc on the operator's behalf, 2026-12-11):
@@ -119,59 +122,6 @@ export function gitEnvironment(
   return environment;
 }
 
-/** A variable under any spelling; the exact spelling wins. */
-function variable(source: NodeJS.ProcessEnv, name: string): string | undefined {
-  if (source[name] !== undefined) return source[name];
-  const key = Object.keys(source).find(
-    (other) => other.toUpperCase() === name && source[other] !== undefined,
-  );
-  return key === undefined ? undefined : source[key];
-}
-
-function isProgram(file: string, windows: boolean): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    if (!windows) accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The full path of git, or null. Programs are started by their full path: only
- * absolute folders of PATH count. On Windows PATHEXT gives the order, and only
- * a real program (.exe or .com) counts, never a command file.
- */
-export function findGit(
-  source: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string | null {
-  const windows = platform === "win32";
-  const endings = windows
-    ? (variable(source, "PATHEXT") ?? ".COM;.EXE")
-        .split(";")
-        .filter((ending) => /^\.(?:com|exe)$/i.test(ending))
-    : [""];
-  for (const entry of (variable(source, "PATH") ?? "").split(
-    windows ? ";" : ":",
-  )) {
-    const folder = windows ? entry.replace(/^"(.*)"$/, "$1") : entry;
-    // On Windows a path that starts with one slash depends on the current drive.
-    if (!isAbsolute(folder)) continue;
-    if (
-      process.platform === "win32" &&
-      !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder)
-    )
-      continue;
-    for (const ending of endings) {
-      const file = join(folder, `git${ending}`);
-      if (isProgram(file, windows)) return file;
-    }
-  }
-  return null;
-}
-
 /** Collapse to one line and cap it, so a warning never spills or floods. */
 function oneLine(value: string): string {
   const collapsed = value.replace(/[\r\n\t]+/g, " ").trim();
@@ -181,18 +131,25 @@ function oneLine(value: string): string {
 }
 
 function runGit(root: string, args: readonly string[]): GitOrError {
-  const git = findGit();
-  if (git === null) return { error: 'Executable not found in $PATH: "git"' };
   try {
-    const result = Bun.spawnSync([git, "-C", root, ...args], {
-      stdout: "pipe",
-      stderr: "pipe",
+    // OTRK-18: git is found and started by the tracker's own rule
+    // (src/data/start-program.ts): only absolute PATH folders outside the
+    // project count, by the full path, never through a shell.
+    const plan = planStart("git", ["-C", root, ...args], {
       env: gitEnvironment(),
+      project: projectFolder(root),
+      startFolder: root,
     });
+    const result = spawnSync(plan.argv[0], plan.argv.slice(1), {
+      encoding: "utf8",
+      env: plan.env,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (result.error) return { error: result.error.message };
     return {
-      exitCode: result.exitCode,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
+      exitCode: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
     };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };

@@ -14,33 +14,32 @@
     "access": "public"
   },
   "bin": {
-    "opum-tracker": "./bin/opum-tracker.cjs"
+    "opum-tracker": "./dist/bin/opum-tracker.js"
   },
   "files": [
-    "bin/",
-    "src/",
+    "dist/",
     "LICENSE",
     "README.md"
   ],
   "engines": {
-    "bun": ">=1.3.14",
     "node": ">=22"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
-    "test": "bun test",
-    "check": "bun run typecheck && bun run lint && bun test"
+    "test": "npm run build && vitest run",
+    "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.8",
-    "@types/bun": "1.3.14",
     "@types/node": "22.20.7",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

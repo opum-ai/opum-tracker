@@ -1,10 +1,11 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, test } from "vitest";
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const script = join(
-  import.meta.dir,
+  import.meta.dirname,
   "..",
   "scripts",
   "check-registry-config.sh",
@@ -22,11 +23,8 @@ async function emptyRoot(): Promise<string> {
 }
 
 function run(root: string): number {
-  const result = Bun.spawnSync(["bash", script, root], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return result.exitCode ?? -1;
+  const result = spawnSync("bash", [script, root], { encoding: "utf8" });
+  return result.status ?? -1;
 }
 
 test("a clean tree passes", async () => {
@@ -36,15 +34,6 @@ test("a clean tree passes", async () => {
 test("a committed .npmrc is refused", async () => {
   const root = await emptyRoot();
   await writeFile(join(root, ".npmrc"), "registry=https://example.test/");
-  expect(run(root)).toBe(1);
-});
-
-test("a committed bunfig.toml is refused", async () => {
-  const root = await emptyRoot();
-  await writeFile(
-    join(root, "bunfig.toml"),
-    '[install]\nregistry = "https://example.test/"\n',
-  );
   expect(run(root)).toBe(1);
 });
 

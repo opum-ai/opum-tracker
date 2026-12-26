@@ -4,7 +4,7 @@
 // pin the properties DEC-331 requires, and the names the release scripts pin
 // against the workflow itself, so a rename or a mode-gating regression is a red
 // test rather than a silent pass.
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,7 +15,7 @@ import {
 import { EXPECTED_FILES } from "../scripts/check-package.mjs";
 import { PUBLISH_JOB_NAME } from "../scripts/prove-staging-run.mjs";
 
-const root = join(import.meta.dir, "..");
+const root = join(import.meta.dirname, "..");
 const release = readFileSync(
   join(root, ".github/workflows/release.yml"),
   "utf8",
@@ -167,7 +167,7 @@ test("only the publish job holds the secret, the environment and id-token; it ha
 
 test("the candidate job packs and attests but reaches no stage, publish or registry write", () => {
   const candidate = jobBlock(release, "candidate");
-  expect(candidate).toContain("bun scripts/smoke-packed.mjs");
+  expect(candidate).toContain("node scripts/smoke-packed.mjs");
   expect(candidate).toContain("prepare-release-manifest.mjs");
   expect(candidate).toContain("check-package.mjs --release");
   expect(candidate).toContain("npm pack --ignore-scripts");
@@ -178,8 +178,9 @@ test("the candidate job packs and attests but reaches no stage, publish or regis
   expect(candidate).toContain("name: candidate-receipt");
   expect(candidate).toContain('test "$PROVEN" = "$GITHUB_SHA"');
   expect(candidate).toMatch(
-    /bun run typecheck\n\s+bun test\n\s+node scripts\/check-package\.mjs\n/,
+    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
   );
+  expect(candidate).toContain("node scripts/prove-start-file.mjs");
   expect(candidate).not.toContain("npm stage");
   expect(candidate).not.toContain("NPM_STAGE_TOKEN");
   expect(candidate).not.toContain("npm-release");
@@ -207,9 +208,11 @@ test("the package job proves the tracked CI run and removes private only in its 
   expect(pkg).toContain("ref: ${{ needs.gate.outputs.proven_sha }}");
   expect(pkg).toContain('prepare-release-manifest.mjs "$VERSION"');
   expect(pkg).toContain('check-package.mjs --release "$VERSION"');
-  expect(pkg).toContain("bun scripts/smoke-packed.mjs");
+  expect(pkg).toContain("node scripts/smoke-packed.mjs");
+  // OTRK-16 AC3: the release run requires the start-file proof.
+  expect(pkg).toContain("node scripts/prove-start-file.mjs");
   expect(pkg).toMatch(
-    /bun run typecheck\n\s+bun test\n\s+node scripts\/check-package\.mjs\n/,
+    /npm ci --ignore-scripts\n\s+npm run typecheck\n\s+npm test\n\s+node scripts\/check-package\.mjs\n/,
   );
   expect(jobBlock(release, "gate")).toContain(
     "prove-run.mjs --runs-json runs.json --path .github/workflows/ci.yml",
@@ -302,12 +305,20 @@ test("release-verify checks G3, cross-checks the candidate declaration and tags 
   expect(finalize).toContain("peel to the bound commit");
 });
 
-test("the workflow carries tracker names and no core package name or build step remains", () => {
+test("the workflow carries tracker names, no Bun, no core package name, and the tsc build", () => {
   for (const yaml of [release, verifyWf]) {
     expect(yaml).not.toContain("@opum-ai/core");
     expect(yaml).not.toContain("opum-ai-core-");
-    expect(yaml).not.toContain("bun run build");
+    for (const bun of [
+      "setup-bun",
+      "bun install",
+      "bun test",
+      "bun run",
+      "bun scripts",
+    ])
+      expect(yaml, bun).not.toContain(bun);
   }
+  expect(release).toContain("npm run build");
   expect(release).toContain("opum-ai-tracker-${VERSION}.tgz");
   expect(release).toContain("opum-tracker-release-tarball");
   expect(release).not.toContain("opum-core-release-tarball");

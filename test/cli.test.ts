@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -63,7 +63,7 @@ function tracker(records: readonly LoadedRecord[]) {
 
 test("VERSION matches package.json", async () => {
   const manifest = JSON.parse(
-    await readFile(join(import.meta.dir, "..", "package.json"), "utf8"),
+    await readFile(join(import.meta.dirname, "..", "package.json"), "utf8"),
   ) as { version: string };
   expect(VERSION).toBe(manifest.version);
 });
@@ -401,7 +401,7 @@ test("main runs against the real malformed and unknown-version fixtures (AC12)",
   const malformed = await run([
     "--json",
     "--root",
-    join(import.meta.dir, "fixtures", "malformed"),
+    join(import.meta.dirname, "fixtures", "malformed"),
   ]);
   expect(malformed.code).toBe(1);
   expect(malformed.err.join("\n")).toContain("not valid JSON");
@@ -409,7 +409,7 @@ test("main runs against the real malformed and unknown-version fixtures (AC12)",
   const unknown = await run([
     "--json",
     "--root",
-    join(import.meta.dir, "fixtures", "unknown-version"),
+    join(import.meta.dirname, "fixtures", "unknown-version"),
   ]);
   expect(unknown.code).toBe(1);
   expect(unknown.err.join("\n")).toContain("schemaVersion 2");
@@ -417,7 +417,7 @@ test("main runs against the real malformed and unknown-version fixtures (AC12)",
   const unknownSchema = await run([
     "--json",
     "--root",
-    join(import.meta.dir, "fixtures", "unknown-schema"),
+    join(import.meta.dirname, "fixtures", "unknown-schema"),
   ]);
   expect(unknownSchema.code).toBe(1);
   expect(unknownSchema.err.join("\n")).toContain(

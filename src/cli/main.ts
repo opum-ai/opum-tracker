@@ -23,7 +23,7 @@ export interface CliIO {
 export interface CliDeps {
   readonly cwd?: string;
   readonly load?: typeof loadTracker;
-  readonly start?: (options: ServerOptions) => Server;
+  readonly start?: (options: ServerOptions) => Server | Promise<Server>;
   readonly repositoryName?: typeof readRepositoryName;
   readonly currentRelease?: typeof readCurrentRelease;
   readonly decisions?: typeof loadDecisions;
@@ -245,7 +245,7 @@ export async function main(
   const start = deps.start ?? startServer;
   let server: Server;
   try {
-    server = start({
+    server = await start({
       loaded,
       repository,
       release,

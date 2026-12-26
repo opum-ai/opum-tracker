@@ -1,3 +1,6 @@
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import type { CurrentRelease } from "../application/current-release.ts";
 import type { LoadedDecisions } from "../application/decisions.ts";
 import type { LoadedPlanner } from "../application/planner.ts";
@@ -83,6 +86,48 @@ export function createHandler(
   };
 }
 
+/**
+ * The path of a request target: `/...` as sent, or the path of an absolute
+ * `http://host/...` target. Null for anything else, such as `*`. The Host
+ * header, never the target's own host, is what the handler checks.
+ */
+function targetPath(target: string): string | null {
+  if (target.startsWith("/")) return target;
+  if (!/^https?:\/\//i.test(target)) return null;
+  try {
+    const url = new URL(target);
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** How many Host lines the request carries, in any upper or lower case. */
+function hostLines(rawHeaders: readonly string[]): number {
+  // Names and values alternate, so every even place holds a name.
+  return rawHeaders.filter(
+    (name, index) => index % 2 === 0 && name.toLowerCase() === "host",
+  ).length;
+}
+
+/** The request as the handler reads it, or null when it cannot be read. */
+function toRequest(incoming: IncomingMessage, port: number): Request | null {
+  const path = targetPath(incoming.url ?? "/");
+  if (path === null) return null;
+  try {
+    return new Request(`http://127.0.0.1:${port}${path}`, {
+      // The handler only asks whether this is a GET, and `Request` refuses to
+      // carry some methods (TRACE), so every other method travels as one.
+      method: incoming.method === "GET" ? "GET" : "POST",
+      headers: new Headers(
+        incoming.headers as Record<string, string | string[]>,
+      ),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export interface ServerOptions {
   readonly loaded: LoadedTracker;
   readonly repository: string;
@@ -99,34 +144,81 @@ export interface Server {
   stop(force?: boolean): void;
 }
 
-/** Serve on the loopback interface only. */
-export function startServer(options: ServerOptions): Server {
+/**
+ * Serve on the loopback interface only. Resolves once the port is bound, so a
+ * port conflict rejects (the caller prints one line and exits 1, as before).
+ */
+export function startServer(options: ServerOptions): Promise<Server> {
+  // The port is known only once the OS has bound it; the handler needs it for
+  // the Host check, so both are set from the listening callback. A request
+  // cannot arrive before that callback ran.
+  let port = 0;
   let handler: ((request: Request) => Response) | undefined;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: options.port ?? 0,
-    fetch: (request) =>
-      handler === undefined
-        ? plain(503, "Server is starting")
-        : handler(request),
+  const server = createServer((request, response) => {
+    const webRequest = toRequest(request, port);
+    const current = handler;
+    let webResponse: Response;
+    if (current === undefined) {
+      webResponse = plain(503, "Server is starting");
+    } else if (hostLines(request.rawHeaders) > 1) {
+      webResponse = plain(421, "Misdirected request: more than one Host line.");
+    } else if (webRequest === null) {
+      webResponse = plain(400, "Bad request");
+    } else {
+      try {
+        webResponse = current(webRequest);
+      } catch {
+        webResponse = plain(400, "Bad request");
+      }
+    }
+    const headers: Record<string, string> = {};
+    webResponse.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    void webResponse.text().then(
+      (body) => {
+        response.writeHead(webResponse.status, headers);
+        response.end(body);
+      },
+      () => {
+        response.destroy();
+      },
+    );
   });
-  const port = server.port;
-  if (port === undefined) {
-    throw new Error("Bun did not report the bound port");
-  }
-  handler = createHandler({
-    loaded: options.loaded,
-    repository: options.repository,
-    port,
-    release: options.release,
-    decisions: options.decisions,
-    planner: options.planner,
+
+  // Every header line is kept, so every Host line is counted; the limit on the
+  // size of all headers still applies.
+  server.maxHeadersCount = 0;
+
+  return new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(options.port ?? 0, "127.0.0.1", () => {
+      server.off("error", reject);
+      // A failed accept is reported here. Without a handler it would end the
+      // program, and the server can go on serving.
+      server.on("error", (error) => {
+        console.error(
+          `opum-tracker: the server reported an error: ${error.message}`,
+        );
+      });
+      const address = server.address() as AddressInfo;
+      port = address.port;
+      handler = createHandler({
+        loaded: options.loaded,
+        repository: options.repository,
+        port,
+        release: options.release,
+        decisions: options.decisions,
+        planner: options.planner,
+      });
+      resolvePromise({
+        url: new URL(`http://127.0.0.1:${port}/`),
+        port,
+        stop: (force?: boolean) => {
+          if (force) server.closeAllConnections();
+          server.close();
+        },
+      });
+    });
   });
-  return {
-    url: server.url,
-    port,
-    stop: (force?: boolean) => {
-      server.stop(force);
-    },
-  };
 }

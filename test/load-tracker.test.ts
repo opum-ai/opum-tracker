@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, test } from "vitest";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import {
   classifyDataDirectory,
 } from "../src/domain/data-directory.ts";
 
-const fixtures = join(import.meta.dir, "fixtures");
+const fixtures = join(import.meta.dirname, "fixtures");
 const fixture = (name: string) => join(fixtures, name);
 
 const roots: string[] = [];

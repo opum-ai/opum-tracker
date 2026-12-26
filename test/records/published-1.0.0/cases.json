@@ -1,0 +1,159 @@
+{
+  "cases": [
+    {
+      "id": "version",
+      "argv": [
+        "--version"
+      ],
+      "exit": 0,
+      "stdout": "1.0.0\n",
+      "stderr": ""
+    },
+    {
+      "id": "help",
+      "argv": [
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "opum tracker 1.0.0\n\nThe free, local, single-repository tracker page for the repository it runs in.\nIt reads, and never writes, task records. To change a task, use `opum-tasks`.\n\nUsage:\n  opum-tracker                 serve the page for the current repository\n  opum-tracker --json          print everything the page shows as JSON\n  opum-tracker --root <path>   read another repository\n  opum-tracker --port <n>      bind a port (0 = an OS-chosen free port)\n  opum-tracker --help          show this help\n  opum-tracker --version       print the version\n\nThe server binds 127.0.0.1 and answers GET / only, for Host 127.0.0.1:<port> or\nlocalhost:<port>; on port 80 the bare host is also accepted, as RFC 7230 lets a\nclient omit the default port. There is no write path.\n",
+      "stderr": ""
+    },
+    {
+      "id": "unknown-argument",
+      "argv": [
+        "bogus"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "opum-tracker: unknown argument \"bogus\"\nRun `opum-tracker --help` for usage.\n"
+    },
+    {
+      "id": "port-without-value",
+      "argv": [
+        "--port"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "opum-tracker: --port needs an integer between 0 and 65535\nRun `opum-tracker --help` for usage.\n"
+    },
+    {
+      "id": "port-not-a-number",
+      "argv": [
+        "--port",
+        "nope"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "opum-tracker: --port needs an integer between 0 and 65535\nRun `opum-tracker --help` for usage.\n"
+    },
+    {
+      "id": "root-not-a-directory",
+      "argv": [
+        "--root",
+        "{{WORK}}/no-such-directory"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "opum-tracker: {{WORK}}/no-such-directory is not a directory\n"
+    },
+    {
+      "id": "json-legacy",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/legacy"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"repository\": \"legacy\",\n  \"kind\": \"legacy\",\n  \"dataDirectory\": \".quest\",\n  \"overview\": {\n    \"repository\": \"legacy\",\n    \"kind\": \"legacy\",\n    \"dataDirectory\": \".quest\",\n    \"conflict\": false,\n    \"counts\": {\n      \"total\": 1,\n      \"open\": 1,\n      \"toDo\": 1,\n      \"inProgress\": 0,\n      \"done\": 0,\n      \"other\": 0\n    },\n    \"criteria\": {\n      \"done\": 0,\n      \"total\": 1\n    },\n    \"recent\": [\n      {\n        \"id\": \"OTRK-102\",\n        \"title\": \"Legacy-layout active task\",\n        \"status\": \"To Do\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      }\n    ],\n    \"labels\": [\n      {\n        \"label\": \"fixture\",\n        \"count\": 1\n      }\n    ]\n  },\n  \"issues\": [\n    {\n      \"id\": \"OTRK-102\",\n      \"title\": \"Legacy-layout active task\",\n      \"status\": \"To Do\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"tasks\",\n      \"terminal\": false,\n      \"security\": false\n    }\n  ],\n  \"release\": {\n    \"tag\": null,\n    \"tagVersion\": null,\n    \"commit\": null,\n    \"taggedAt\": null,\n    \"packageVersion\": null,\n    \"packageVersionUnreadable\": false,\n    \"candidate\": null\n  },\n  \"decisions\": {\n    \"decisions\": [],\n    \"openQuestions\": [],\n    \"toDos\": [\n      {\n        \"id\": \"OTRK-102\",\n        \"title\": \"Legacy-layout active task\",\n        \"status\": \"To Do\",\n        \"priority\": \"high\",\n        \"type\": \"feature\"\n      }\n    ]\n  },\n  \"planner\": {\n    \"milestones\": []\n  }\n}\n",
+      "stderr": "Warning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+    },
+    {
+      "id": "json-new",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/new"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"repository\": \"new\",\n  \"kind\": \"new\",\n  \"dataDirectory\": \".opum/tasks\",\n  \"overview\": {\n    \"repository\": \"new\",\n    \"kind\": \"new\",\n    \"dataDirectory\": \".opum/tasks\",\n    \"conflict\": false,\n    \"counts\": {\n      \"total\": 1,\n      \"open\": 1,\n      \"toDo\": 0,\n      \"inProgress\": 1,\n      \"done\": 0,\n      \"other\": 0\n    },\n    \"criteria\": {\n      \"done\": 0,\n      \"total\": 1\n    },\n    \"recent\": [\n      {\n        \"id\": \"OTRK-101\",\n        \"title\": \"New-layout active task\",\n        \"status\": \"In Progress\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      }\n    ],\n    \"labels\": [\n      {\n        \"label\": \"fixture\",\n        \"count\": 1\n      }\n    ]\n  },\n  \"issues\": [\n    {\n      \"id\": \"OTRK-101\",\n      \"title\": \"New-layout active task\",\n      \"status\": \"In Progress\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"tasks\",\n      \"terminal\": false,\n      \"security\": false\n    }\n  ],\n  \"release\": {\n    \"tag\": null,\n    \"tagVersion\": null,\n    \"commit\": null,\n    \"taggedAt\": null,\n    \"packageVersion\": null,\n    \"packageVersionUnreadable\": false,\n    \"candidate\": null\n  },\n  \"decisions\": {\n    \"decisions\": [],\n    \"openQuestions\": [],\n    \"toDos\": []\n  },\n  \"planner\": {\n    \"milestones\": []\n  }\n}\n",
+      "stderr": "Warning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+    },
+    {
+      "id": "json-both",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/both"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"repository\": \"both\",\n  \"kind\": \"both\",\n  \"dataDirectory\": \".opum/tasks\",\n  \"overview\": {\n    \"repository\": \"both\",\n    \"kind\": \"both\",\n    \"dataDirectory\": \".opum/tasks\",\n    \"conflict\": true,\n    \"counts\": {\n      \"total\": 1,\n      \"open\": 1,\n      \"toDo\": 1,\n      \"inProgress\": 0,\n      \"done\": 0,\n      \"other\": 0\n    },\n    \"criteria\": {\n      \"done\": 0,\n      \"total\": 1\n    },\n    \"recent\": [\n      {\n        \"id\": \"OTRK-103\",\n        \"title\": \"New-layout task in a both workspace\",\n        \"status\": \"To Do\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      }\n    ],\n    \"labels\": [\n      {\n        \"label\": \"fixture\",\n        \"count\": 1\n      }\n    ]\n  },\n  \"issues\": [\n    {\n      \"id\": \"OTRK-103\",\n      \"title\": \"New-layout task in a both workspace\",\n      \"status\": \"To Do\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"tasks\",\n      \"terminal\": false,\n      \"security\": false\n    }\n  ],\n  \"release\": {\n    \"tag\": null,\n    \"tagVersion\": null,\n    \"commit\": null,\n    \"taggedAt\": null,\n    \"packageVersion\": null,\n    \"packageVersionUnreadable\": false,\n    \"candidate\": null\n  },\n  \"decisions\": {\n    \"decisions\": [],\n    \"openQuestions\": [],\n    \"toDos\": [\n      {\n        \"id\": \"OTRK-103\",\n        \"title\": \"New-layout task in a both workspace\",\n        \"status\": \"To Do\",\n        \"priority\": \"high\",\n        \"type\": \"feature\"\n      }\n    ]\n  },\n  \"planner\": {\n    \"milestones\": []\n  }\n}\n",
+      "stderr": "Warning: both the legacy .quest/ directory and the new .opum/tasks/ directory exist; reading .opum/tasks/. Reconcile the two by hand.\nWarning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+    },
+    {
+      "id": "json-none",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/none"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"repository\": \"none\",\n  \"kind\": \"none\",\n  \"dataDirectory\": \".opum/tasks\",\n  \"overview\": {\n    \"repository\": \"none\",\n    \"kind\": \"none\",\n    \"dataDirectory\": \".opum/tasks\",\n    \"conflict\": false,\n    \"counts\": {\n      \"total\": 0,\n      \"open\": 0,\n      \"toDo\": 0,\n      \"inProgress\": 0,\n      \"done\": 0,\n      \"other\": 0\n    },\n    \"criteria\": {\n      \"done\": 0,\n      \"total\": 0\n    },\n    \"recent\": [],\n    \"labels\": []\n  },\n  \"issues\": [],\n  \"release\": {\n    \"tag\": null,\n    \"tagVersion\": null,\n    \"commit\": null,\n    \"taggedAt\": null,\n    \"packageVersion\": null,\n    \"packageVersionUnreadable\": false,\n    \"candidate\": null\n  },\n  \"decisions\": {\n    \"decisions\": [],\n    \"openQuestions\": [],\n    \"toDos\": []\n  },\n  \"planner\": {\n    \"milestones\": []\n  }\n}\n",
+      "stderr": "opum-tracker: no Opum Tasks data directory in {{FIXTURES}}/none (.opum/tasks/ or .quest/); the page has no records.\nWarning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+    },
+    {
+      "id": "json-locations",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/locations"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"repository\": \"locations\",\n  \"kind\": \"legacy\",\n  \"dataDirectory\": \".quest\",\n  \"overview\": {\n    \"repository\": \"locations\",\n    \"kind\": \"legacy\",\n    \"dataDirectory\": \".quest\",\n    \"conflict\": false,\n    \"counts\": {\n      \"total\": 3,\n      \"open\": 1,\n      \"toDo\": 1,\n      \"inProgress\": 0,\n      \"done\": 2,\n      \"other\": 0\n    },\n    \"criteria\": {\n      \"done\": 0,\n      \"total\": 3\n    },\n    \"recent\": [\n      {\n        \"id\": \"OTRK-107\",\n        \"title\": \"Active location\",\n        \"status\": \"To Do\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      },\n      {\n        \"id\": \"OTRK-108\",\n        \"title\": \"Completed location\",\n        \"status\": \"Done\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      },\n      {\n        \"id\": \"OTRK-109\",\n        \"title\": \"Archive location\",\n        \"status\": \"Done\",\n        \"updatedAt\": \"2026-12-02T00:00:00.000Z\"\n      }\n    ],\n    \"labels\": [\n      {\n        \"label\": \"fixture\",\n        \"count\": 3\n      }\n    ]\n  },\n  \"issues\": [\n    {\n      \"id\": \"OTRK-107\",\n      \"title\": \"Active location\",\n      \"status\": \"To Do\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"tasks\",\n      \"terminal\": false,\n      \"security\": false\n    },\n    {\n      \"id\": \"OTRK-108\",\n      \"title\": \"Completed location\",\n      \"status\": \"Done\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"completed\",\n      \"terminal\": true,\n      \"security\": false\n    },\n    {\n      \"id\": \"OTRK-109\",\n      \"title\": \"Archive location\",\n      \"status\": \"Done\",\n      \"labels\": [\n        \"fixture\"\n      ],\n      \"criteria\": {\n        \"done\": 0,\n        \"total\": 1\n      },\n      \"updatedAt\": \"2026-12-02T00:00:00.000Z\",\n      \"updatedDate\": \"2026-12-02\",\n      \"location\": \"archive/tasks\",\n      \"terminal\": true,\n      \"security\": false\n    }\n  ],\n  \"release\": {\n    \"tag\": null,\n    \"tagVersion\": null,\n    \"commit\": null,\n    \"taggedAt\": null,\n    \"packageVersion\": null,\n    \"packageVersionUnreadable\": false,\n    \"candidate\": null\n  },\n  \"decisions\": {\n    \"decisions\": [],\n    \"openQuestions\": [],\n    \"toDos\": [\n      {\n        \"id\": \"OTRK-107\",\n        \"title\": \"Active location\",\n        \"status\": \"To Do\",\n        \"priority\": \"high\",\n        \"type\": \"feature\"\n      }\n    ]\n  },\n  \"planner\": {\n    \"milestones\": []\n  }\n}\n",
+      "stderr": "Warning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+    },
+    {
+      "id": "json-malformed",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/malformed"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "opum-tracker: TrackerRecordError: {{FIXTURES}}/malformed/.quest/tasks/OTRK-106.json: record is not valid JSON\n"
+    },
+    {
+      "id": "json-unknown-version",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/unknown-version"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "opum-tracker: TrackerRecordError: {{FIXTURES}}/unknown-version/.quest/tasks/OTRK-105.json: task record schemaVersion 2 is not the known version 1\n"
+    },
+    {
+      "id": "json-unknown-schema",
+      "argv": [
+        "--json",
+        "--root",
+        "{{FIXTURES}}/unknown-schema"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "opum-tracker: TrackerRecordError: {{FIXTURES}}/unknown-schema/.quest/tasks/OTRK-110.json: task record $schema \"https://example.test/schemas/task-v2.json\" is not on this tracker's $schema allow list (none known)\n"
+    }
+  ],
+  "serve": {
+    "id": "serve-legacy",
+    "argv": [
+      "--root",
+      "{{FIXTURES}}/legacy",
+      "--port",
+      "0"
+    ],
+    "stdout": "Opum Tracker for legacy\nServing http://127.0.0.1:{{PORT}}/\nPress Ctrl+C to stop.\n",
+    "stderr": "Warning: could not run git for repository discovery: Executable not found in $PATH: \"git\"; showing no release recorded.\n"
+  }
+}

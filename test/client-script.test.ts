@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 
 import type { CurrentRelease } from "../src/application/current-release.ts";
 import { buildIssueRows } from "../src/application/issues.ts";

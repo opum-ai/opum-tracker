@@ -20,9 +20,8 @@ Opum Tracker: package `@opum-ai/tracker`, command `opum tracker`, binary
 repository it runs in as one page with the core tabs of the ODOC-642 prototype
 scoped to that repository (DEC-308; rebrand ADR section 14). It reads, and never
 writes, task records. Tracker prefix `OTRK`, imported in the legacy `.quest/`
-layout (DEC-317 Q1 and Q9). It has its own version line (0.1.0 at bootstrap),
-depends on a caret range of Opum Core per ADR section 6 once Core publishes, and
-runs on Bun like the other command-line modules.
+layout (DEC-317 Q1 and Q9). It has its own version line, has no dependency on
+Opum Core (ADR 0002), and runs on Node 22 or newer.
 
 ### Retirement machinery carried here
 
@@ -51,16 +50,10 @@ slice lands.
   silently picks one.
 - **Fails closed** on a record it cannot validate or a schema version it does
   not know, naming the file and the value.
-- **Core dependency timing.** ADR section 6 and section 14 give the module a
-  caret range of `@opum-ai/core`, but Core first publishes at 1.0.0 on
-  28 December 2026. Until then this repository carries no Core dependency; adding
-  an unresolvable one would break install. Land the caret range in the change
-  that first consumes it.
-- **Bun runtime.** `bun install --frozen-lockfile --ignore-scripts` on CI; no
-  lifecycle scripts on a runner (DEC-240 item 1).
-- **No rulesets on `dev` or `main`** as read on 2026-12-11; required checks land
-  at the operator's 18 December sitting (ADR section 12; DEC-317 Q13). Say "no
-  checks configured" for a `dev` PR until then.
+- **Node 22 or newer.** `npm ci --ignore-scripts` on CI; no lifecycle scripts on
+  a runner (DEC-240 item 1).
+- **`check` and `lore check` are required on `dev` and `main`.** Read the rules
+  from GitHub before you rely on this.
 - **Floor paths.** A PR that touches the package manifest, the lockfile, the
   CI workflow or the settings, so under DEC-335 it merges only after an Opus
   PR-head review.

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 
 import { TrackerRecordError } from "../src/adapters/records/codec.ts";
 import { DuplicateTaskIdError } from "../src/application/load-tracker.ts";

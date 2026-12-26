@@ -85,7 +85,8 @@ export const LAUNCHER_DIRECTORY = "tracker";
 export const RESERVED_VERSION = "0.0.0";
 
 /** The exact notice the stub bin prints and the deprecation repeats. */
-export const LAUNCHER_NOTICE = "not released yet; Opum Tracker ships with Opum 1.0.0";
+export const LAUNCHER_NOTICE =
+  "not released yet; Opum Tracker ships with Opum 1.0.0";
 
 /** The only registry this release tooling reads or writes. */
 const REGISTRY = "https://registry.npmjs.org/";
@@ -98,7 +99,11 @@ const SHA512_BASE64 = /^[A-Za-z0-9+/]{86}==$/;
 
 /** The files a launcher stub must contain. */
 export const EXPECTED_FILES = Object.freeze({
-  launcher: Object.freeze(["README.md", "bin/opum-tracker.cjs", "package.json"]),
+  launcher: Object.freeze([
+    "README.md",
+    "bin/opum-tracker.cjs",
+    "package.json",
+  ]),
 });
 
 /**
@@ -109,7 +114,9 @@ export const EXPECTED_FILES = Object.freeze({
  * @typedef {{ directory: string, kind: "launcher" }} StubSpec
  */
 export const STUBS = Object.freeze(
-  /** @type {StubSpec[]} */ ([{ directory: LAUNCHER_DIRECTORY, kind: "launcher" }]),
+  /** @type {StubSpec[]} */ ([
+    { directory: LAUNCHER_DIRECTORY, kind: "launcher" },
+  ]),
 );
 
 export const STUB_DIRECTORIES = Object.freeze(STUBS.map((s) => s.directory));
@@ -141,7 +148,15 @@ function npmCommand(args) {
 }
 
 export function publishArgs(tarball) {
-  return ["publish", tarball, "--access", "public", "--tag", "latest", ...REGISTRY_PINS];
+  return [
+    "publish",
+    tarball,
+    "--access",
+    "public",
+    "--tag",
+    "latest",
+    ...REGISTRY_PINS,
+  ];
 }
 
 export function deprecateArgs(name, notice) {
@@ -247,7 +262,9 @@ export function assertFileList(stub, files) {
 }
 
 async function sha512(tarball) {
-  const digest = createHash("sha512").update(await readFile(tarball)).digest();
+  const digest = createHash("sha512")
+    .update(await readFile(tarball))
+    .digest();
   return {
     hex: digest.toString("hex"),
     integrity: `sha512-${digest.toString("base64")}`,
@@ -266,7 +283,9 @@ async function main() {
   for (const directory of STUB_DIRECTORIES)
     stubs.push(await readStub(directory));
 
-  const scratch = await mkdtemp(join(tmpdir(), "opum-tracker-first-publication-"));
+  const scratch = await mkdtemp(
+    join(tmpdir(), "opum-tracker-first-publication-"),
+  );
   const out = requestedOut
     ? resolve(root, requestedOut)
     : join(scratch, "tarballs");
