@@ -33,7 +33,17 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { basename, delimiter, dirname, join, posix, sep } from "node:path";
+import { homedir } from "node:os";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  sep,
+} from "node:path";
 
 /** The environment a lookup reads and a start receives. */
 export type StartEnvironment = Record<string, string | undefined>;
@@ -54,13 +64,29 @@ export interface StartOptions {
   readonly node?: string;
 }
 
+/** True when `folder` is the home folder or lies above it. False when the home
+ * folder cannot be determined or does not exist. */
+function holdsHome(folder: string, home: string | undefined): boolean {
+  let realHome: string;
+  try {
+    realHome = realpathSync.native(home ?? homedir());
+  } catch {
+    return false;
+  }
+  // `relative` follows the host's rules: on Windows it ignores case and knows
+  // separators and drive letters.
+  const down = relative(folder, realHome);
+  return down !== ".." && !down.startsWith(`..${sep}`) && !isAbsolute(down);
+}
+
 /**
  * The project of a start folder is the whole Git repository that holds it: the
  * nearest folder, from the start folder's real path upwards, that contains
  * `.git` as a folder or as a file. Without one, the start folder is the
- * project. Only the disk is read; git is not started.
+ * project, and also when that folder is the home folder or lies above it.
+ * Only the disk is read; git is not started.
  */
-export function projectFolder(startFolder: string): string {
+export function projectFolder(startFolder: string, home?: string): string {
   let folder: string;
   try {
     folder = realpathSync.native(startFolder);
@@ -72,7 +98,7 @@ export function projectFolder(startFolder: string): string {
     if (parent === folder) return startFolder;
     folder = parent;
   }
-  return folder;
+  return holdsHome(folder, home) ? startFolder : folder;
 }
 
 /** Only these extensions may be a hit on Windows: an .exe, or a command file

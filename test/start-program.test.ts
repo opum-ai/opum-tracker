@@ -19,12 +19,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { readCurrentRelease } from "../src/application/current-release.ts";
 import {
   findProgram,
   planStart,
+  projectFolder,
   startRefusal,
   type StartOptions,
   type StartPlan,
@@ -352,6 +354,104 @@ test.skipIf(process.platform === "win32")(
     expect(markerLines(work.marker).length).toBeGreaterThan(0);
   },
 );
+
+/** `.git` as a folder, or as the file a worktree has. */
+function writeDotGit(folder: string, dotGit: "folder" | "file"): void {
+  if (dotGit === "folder") mkdirSync(join(folder, ".git"));
+  else writeFileSync(join(folder, ".git"), "gitdir: ../elsewhere\n");
+}
+
+/** A home folder inside a folder above it, and a start folder below home, with
+ * a fake git in home/bin and one in the start folder's node_modules/.bin. */
+function homeScene() {
+  const above = tempDir("otrk18-home-");
+  const home = join(above, "home");
+  const start = join(home, "work", "notes");
+  const inHome = join(home, "bin");
+  const inStart = join(start, "node_modules", ".bin");
+  const homeMarker = join(above, "started-home-git.txt");
+  const startMarker = join(above, "started-start-git.txt");
+  mkdirSync(start, { recursive: true });
+  writeFake(inHome, "git", homeMarker);
+  writeFake(inStart, "git", startMarker);
+  return { above, home, start, inHome, inStart, homeMarker, startMarker };
+}
+
+const HOME_CASES = (["home", "above"] as const).flatMap((where) =>
+  (["folder", "file"] as const).map((dotGit) => ({ where, dotGit })),
+);
+
+test.skipIf(process.platform === "win32").each(HOME_CASES)(
+  "a .git in the $where folder (as a $dotGit) is not the project: a program in home/bin starts, one in the start folder does not",
+  ({ where, dotGit }) => {
+    const work = homeScene();
+    writeDotGit(where === "home" ? work.home : work.above, dotGit);
+    const options = {
+      project: projectFolder(work.start, work.home),
+      env: { PATH: pathWith([work.inStart, work.inHome]) },
+    };
+    expect(runPlan(planStart("git", [], options)).status).toBe(0);
+    expect(markerLines(work.homeMarker).length).toBe(1);
+    expect(markerLines(work.startMarker)).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32").each(["folder", "file"] as const)(
+  "a repository below home stays the project when home and the folder above it have .git too (.git as a %s)",
+  (dotGit) => {
+    const work = homeScene();
+    writeDotGit(work.above, "folder");
+    writeDotGit(work.home, "folder");
+    const repository = join(work.home, "work");
+    writeDotGit(repository, dotGit);
+    const top = join(repository, "node_modules", ".bin");
+    const topMarker = join(work.above, "started-top-git.txt");
+    writeFake(top, "git", topMarker);
+    const options = {
+      project: projectFolder(work.start, work.home),
+      env: { PATH: pathWith([top, work.inHome]) },
+    };
+    expect(runPlan(planStart("git", [], options)).status).toBe(0);
+    expect(markerLines(topMarker)).toEqual([]);
+    expect(markerLines(work.homeMarker).length).toBe(1);
+  },
+);
+
+test("the home folder is compared by its real path, and one that does not exist sets no limit", () => {
+  const work = homeScene();
+  writeDotGit(work.home, "folder");
+  const link = join(work.above, "home-link");
+  // A junction needs no special right on Windows; elsewhere the type is unused.
+  symlinkSync(work.home, link, "junction");
+  expect(projectFolder(work.start, link)).toBe(work.start);
+  if (diskIgnoresCase()) {
+    expect(projectFolder(work.start, join(work.above, "HOME"))).toBe(
+      work.start,
+    );
+  }
+  expect(projectFolder(work.start, join(work.above, "missing"))).toBe(
+    realpathSync.native(work.home),
+  );
+});
+
+test("without a home argument the home folder of the process counts", () => {
+  const work = homeScene();
+  writeDotGit(work.home, "folder");
+  const built = pathToFileURL(resolve("dist/data/start-program.js")).href;
+  const script = `const { projectFolder } = await import(${JSON.stringify(built)});
+process.stdout.write(projectFolder(${JSON.stringify(work.start)}));`;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    {
+      encoding: "utf8",
+      env: { ...process.env, HOME: work.home, USERPROFILE: work.home },
+      timeout: 10_000,
+    },
+  );
+  expect(result.stderr).toBe("");
+  expect(result.stdout).toBe(work.start);
+});
 
 test("a relative folder and an empty entry never count even when the fakes sit in the current folder", () => {
   const work = scene();
