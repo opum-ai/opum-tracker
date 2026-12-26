@@ -102,7 +102,9 @@ jobs:
     # published Opum Tasks and Opum Context 1.0.1 are installed with npm and
     # found and started by the tracker's own src/data/start-program.ts, with a
     # space in the folder name and an argument containing &, % and " arriving
-    # whole, and no shell started (scripts/prove-start-file.mjs).
+    # whole, and all three started with the runner's own Node
+    # (scripts/prove-start-file.mjs). The comparison with 1.0.0 and the upper
+    # and lower case test also run here, on all three systems.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -127,3 +129,9 @@ jobs:
       - name: prove the packed start file on Node, and the published commands
         shell: bash
         run: node scripts/prove-start-file.mjs
+      - name: compare with the 1.0.0 records
+        shell: bash
+        run: npx --no-install vitest run test/published-1.0.0.test.ts
+      - name: upper and lower case in PATH
+        shell: bash
+        run: npx --no-install vitest run test/start-program.test.ts -t "upper and lower case"
