@@ -44,7 +44,9 @@ if (!existsSync(startProgramPath)) {
     `dist/data/start-program.js is missing; run the build before this script`,
   );
 }
-const { planStart } = await import(pathToFileURL(startProgramPath).href);
+const { planStart, projectFolder } = await import(
+  pathToFileURL(startProgramPath).href
+);
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -360,7 +362,7 @@ export async function main() {
     const toolsBin = installPublishedCommands(work);
     const startEnv = nodeOnlyEnvironment(home, toolsBin);
 
-    const startOptions = { project, env: startEnv };
+    const startOptions = { project: projectFolder(project), env: startEnv };
     const tasks = planNodeStart("opum-tasks", ["--version"], startOptions);
     const tasksResult = run(tasks.argv[0], tasks.argv.slice(1), {
       env: tasks.env,

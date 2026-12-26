@@ -21,6 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
+import { readCurrentRelease } from "../src/application/current-release.ts";
 import {
   findProgram,
   planStart,
@@ -296,6 +297,59 @@ test.skipIf(!diskIgnoresCase())(
         ).toBeNull();
       }
     }
+  },
+);
+
+/** A repository with a fake git in its node_modules/.bin at the top and a
+ * subfolder with its own .quest/, and the same fake git outside it. */
+function repositoryScene(dotGit: "folder" | "file") {
+  const root = tempDir("otrk18-repo-");
+  const repository = join(root, "repository");
+  const subfolder = join(repository, "packages", "app");
+  const inside = join(repository, "node_modules", ".bin");
+  const outside = join(root, "outside");
+  const marker = join(root, "started-git.txt");
+  mkdirSync(join(subfolder, ".quest"), { recursive: true });
+  if (dotGit === "folder") mkdirSync(join(repository, ".git"));
+  else writeFileSync(join(repository, ".git"), "gitdir: ../elsewhere\n");
+  writeFake(inside, "git", marker);
+  writeFake(outside, "git", marker);
+  return { root, subfolder, inside, outside, marker };
+}
+
+/** Read the release as Tracker does, started in `folder` with this PATH. */
+async function readReleaseWith(path: string, folder: string): Promise<void> {
+  const before = process.env.PATH;
+  process.env.PATH = path;
+  try {
+    await readCurrentRelease(folder, { warn: () => {} });
+  } finally {
+    process.env.PATH = before;
+  }
+}
+
+test.skipIf(process.platform === "win32").each(["folder", "file"] as const)(
+  "started in a subfolder, a git at the top of the repository never starts (.git as a %s)",
+  async (dotGit) => {
+    const work = repositoryScene(dotGit);
+    await readReleaseWith(work.inside, work.subfolder);
+    expect(markerLines(work.marker)).toEqual([]);
+    // Positive control: the same git outside the repository does start.
+    await readReleaseWith(work.outside, work.subfolder);
+    expect(markerLines(work.marker).length).toBeGreaterThan(0);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a start folder reached through a link belongs to the repository it leads into",
+  async () => {
+    const work = repositoryScene("folder");
+    const link = join(work.root, "link");
+    symlinkSync(work.subfolder, link);
+    await readReleaseWith(work.inside, link);
+    expect(markerLines(work.marker)).toEqual([]);
+    await readReleaseWith(work.outside, link);
+    expect(markerLines(work.marker).length).toBeGreaterThan(0);
   },
 );
 

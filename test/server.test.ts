@@ -223,6 +223,42 @@ test("no request over a raw connection ends the server", async () => {
   }
 });
 
+test("a request with more than one Host line is refused", async () => {
+  const server = await startServer({
+    loaded: loaded([]),
+    repository: "opum-tracker",
+    release: noRelease,
+    decisions: noDecisions,
+    planner: noPlanner,
+    port: 0,
+  });
+  try {
+    const right = `127.0.0.1:${server.port}`;
+    const get = (lines: readonly string[]) =>
+      `GET / HTTP/1.1\r\n${lines.join("\r\n")}\r\nConnection: close\r\n\r\n`;
+    const filler = Array.from({ length: 1_100 }, () => "a:b");
+    const cases: ReadonlyArray<readonly [string, readonly string[], number]> = [
+      ["one right line", [`Host: ${right}`], 200],
+      ["right first", [`Host: ${right}`, "Host: evil.example"], 421],
+      ["wrong first", ["Host: evil.example", `Host: ${right}`], 421],
+      ["other case", [`hOsT: ${right}`, `HOST: ${right}`], 421],
+      [
+        "after many other lines",
+        [`Host: ${right}`, ...filler, "Host: evil.example"],
+        421,
+      ],
+    ];
+    for (const [name, lines, status] of cases) {
+      expect(await rawStatus(server.port, get(lines)), name).toBe(status);
+      const after = await fetch(`http://127.0.0.1:${server.port}/`);
+      expect(after.status, `GET after ${name}`).toBe(200);
+      await after.text();
+    }
+  } finally {
+    server.stop(true);
+  }
+});
+
 test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
   const server = await startServer({
     loaded: loaded([]),

@@ -102,6 +102,14 @@ function targetPath(target: string): string | null {
   }
 }
 
+/** How many Host lines the request carries, in any upper or lower case. */
+function hostLines(rawHeaders: readonly string[]): number {
+  // Names and values alternate, so every even place holds a name.
+  return rawHeaders.filter(
+    (name, index) => index % 2 === 0 && name.toLowerCase() === "host",
+  ).length;
+}
+
 /** The request as the handler reads it, or null when it cannot be read. */
 function toRequest(incoming: IncomingMessage, port: number): Request | null {
   const path = targetPath(incoming.url ?? "/");
@@ -152,6 +160,8 @@ export function startServer(options: ServerOptions): Promise<Server> {
     let webResponse: Response;
     if (current === undefined) {
       webResponse = plain(503, "Server is starting");
+    } else if (hostLines(request.rawHeaders) > 1) {
+      webResponse = plain(421, "Misdirected request: more than one Host line.");
     } else if (webRequest === null) {
       webResponse = plain(400, "Bad request");
     } else {
@@ -175,6 +185,10 @@ export function startServer(options: ServerOptions): Promise<Server> {
       },
     );
   });
+
+  // Every header line is kept, so every Host line is counted; the limit on the
+  // size of all headers still applies.
+  server.maxHeadersCount = 0;
 
   return new Promise((resolvePromise, reject) => {
     server.once("error", reject);

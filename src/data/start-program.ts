@@ -25,6 +25,7 @@ import {
   accessSync,
   closeSync,
   constants,
+  existsSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -45,12 +46,33 @@ export interface StartPlan {
 
 /** The tracker always knows its project; a start without one is refused. */
 export interface StartOptions {
-  /** The repository root: nothing inside it may decide what starts. */
+  /** From {@link projectFolder}: nothing inside it may decide what starts. */
   readonly project: string;
   readonly env?: StartEnvironment;
   readonly platform?: NodeJS.Platform;
   /** The Node that runs the tracker. Defaults to the running process's own. */
   readonly node?: string;
+}
+
+/**
+ * The project of a start folder is the whole Git repository that holds it: the
+ * nearest folder, from the start folder's real path upwards, that contains
+ * `.git` as a folder or as a file. Without one, the start folder is the
+ * project. Only the disk is read; git is not started.
+ */
+export function projectFolder(startFolder: string): string {
+  let folder: string;
+  try {
+    folder = realpathSync.native(startFolder);
+  } catch {
+    return startFolder;
+  }
+  while (!existsSync(join(folder, ".git"))) {
+    const parent = dirname(folder);
+    if (parent === folder) return startFolder;
+    folder = parent;
+  }
+  return folder;
 }
 
 /** Only these extensions may be a hit on Windows: an .exe, or a command file

@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { planStart } from "../data/start-program.ts";
+import { planStart, projectFolder } from "../data/start-program.ts";
 
 /**
  * OTRK-5, ruling 3 (opum-doc on the operator's behalf, 2026-12-11):
@@ -137,7 +137,7 @@ function runGit(root: string, args: readonly string[]): GitOrError {
     // project count, by the full path, never through a shell.
     const plan = planStart("git", ["-C", root, ...args], {
       env: gitEnvironment(),
-      project: root,
+      project: projectFolder(root),
     });
     const result = spawnSync(plan.argv[0], plan.argv.slice(1), {
       encoding: "utf8",
