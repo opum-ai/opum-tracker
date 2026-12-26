@@ -19,6 +19,9 @@ decisions:
 
 Stable. Adopted 2026-12-11 at bootstrap; supersedes nothing.
 
+Since 2026-12-26, [ADR 0002](0002-build-on-node-and-react-and-read-through-commands.md)
+replaces decisions 3 and 5 and changes decision 1.
+
 ## Context
 
 Opum Tracker is created by the Opum rebrand (DEC-305, DEC-308). Its design of
