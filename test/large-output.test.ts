@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -79,8 +80,9 @@ function intoFiles(args: readonly string[]) {
   };
 }
 
-/** Both streams into pipes that nobody reads until a pause is over. */
-function throughSlowPipes(args: readonly string[]) {
+/** Both streams into pipes. A slow reader reads nothing until a pause is over,
+ * a fast one reads at once. */
+function throughPipes(args: readonly string[], reader: "slow" | "fast") {
   const child = spawn(process.execPath, [bin, ...args], {
     env: environment(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -88,14 +90,18 @@ function throughSlowPipes(args: readonly string[]) {
   });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
   // Listening and paused: without a listener, Node throws unread output away
   // when a child ends, and the test would not see what was really delivered.
-  child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk)).pause();
-  child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk)).pause();
-  setTimeout(() => {
-    child.stdout.resume();
-    child.stderr.resume();
-  }, PAUSE_MS);
+  if (reader === "slow") {
+    child.stdout.pause();
+    child.stderr.pause();
+    setTimeout(() => {
+      child.stdout.resume();
+      child.stderr.resume();
+    }, PAUSE_MS);
+  }
   return new Promise<{
     status: number | null;
     stdout: Buffer;
@@ -119,11 +125,25 @@ test("large JSON reaches a slow reader completely", async () => {
   expect(expected.status).toBe(0);
   expect(expected.stdout.length).toBeGreaterThan(LARGE);
 
-  const slow = await throughSlowPipes(args);
+  const slow = await throughPipes(args, "slow");
   expect(slow.stdout.length).toBe(expected.stdout.length);
   expect(slow.stdout.equals(expected.stdout)).toBe(true);
   expect(() => JSON.parse(slow.stdout.toString("utf8"))).not.toThrow();
   expect(slow.status).toBe(0);
+});
+
+test("large JSON reaches a fast reader completely", async () => {
+  const root = project(100, { title: "t".repeat(8_000) });
+  const args = ["--root", root, "--json"];
+  const expected = intoFiles(args);
+  expect(expected.status).toBe(0);
+  expect(expected.stdout.length).toBeGreaterThan(LARGE);
+
+  const fast = await throughPipes(args, "fast");
+  expect(fast.stdout.length).toBe(expected.stdout.length);
+  expect(fast.stdout.equals(expected.stdout)).toBe(true);
+  expect(() => JSON.parse(fast.stdout.toString("utf8"))).not.toThrow();
+  expect(fast.status).toBe(0);
 });
 
 test("a long error text reaches a slow reader completely", async () => {
@@ -134,16 +154,19 @@ test("a long error text reaches a slow reader completely", async () => {
   expect(expected.status).toBe(1);
   expect(expected.stderr.length).toBeGreaterThan(LARGE);
 
-  const slow = await throughSlowPipes(args);
+  const slow = await throughPipes(args, "slow");
   expect(slow.stderr.length).toBe(expected.stderr.length);
   expect(slow.stderr.equals(expected.stderr)).toBe(true);
   expect(slow.status).toBe(1);
 });
 
 test("a reader that closes early gets no stack trace, and the exit code is 0", async () => {
-  const root = project(100, { title: "t".repeat(8_000) });
+  // Without git, or outside a repository root, a warning is printed. So this
+  // project is a repository and PATH stays, and stderr can be empty. The native
+  // real path is the spelling git answers with, also for a Windows short name.
+  const root = realpathSync.native(project(100, { title: "t".repeat(8_000) }));
+  expect(spawnSync("git", ["init", "-q", root]).status).toBe(0);
   const child = spawn(process.execPath, [bin, "--root", root, "--json"], {
-    env: environment(),
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 30_000,
   });
@@ -154,7 +177,7 @@ test("a reader that closes early gets no stack trace, and the exit code is 0", a
   });
   child.stdout.once("data", () => child.stdout.destroy());
   const status = await new Promise((done) => child.once("close", done));
-  expect(stderr).not.toMatch(/EPIPE|node:|^\s+at /m);
+  expect(stderr).toBe("");
   expect(status).toBe(0);
 });
 

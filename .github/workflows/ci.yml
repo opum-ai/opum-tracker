@@ -129,7 +129,7 @@ jobs:
       - name: prove the packed start file on Node, and the published commands
         shell: bash
         run: node scripts/prove-start-file.mjs
-      - name: large output through a slow pipe
+      - name: large output through a pipe
         shell: bash
         run: npx --no-install vitest run test/large-output.test.ts
       - name: the root of a disk and one PATH

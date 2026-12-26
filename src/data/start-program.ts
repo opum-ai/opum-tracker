@@ -192,10 +192,10 @@ function binFoldersAbove(folder: string): readonly string[] {
 /**
  * Whether a folder on PATH, or a program file, may decide what starts. False
  * when the start folder is the root of a disk, when its real path is the project
- * or inside it, and when the folder, or the folder that really holds the file, is the node_modules/.bin of a folder above
- * the start folder. All sides are the system's own spelling of the real path,
- * so a link or another spelling of the same folder (upper or lower case, a
- * Windows short name) still counts.
+ * or inside it, and when the folder, or the folder that really holds the file,
+ * is the node_modules/.bin of a folder above the start folder. All sides are the
+ * system's own spelling of the real path, so a link or another spelling of the
+ * same folder (upper or lower case, a Windows short name) still counts.
  */
 function mayStartFrom(
   path: string,
