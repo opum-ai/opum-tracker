@@ -4,7 +4,7 @@
 // pin the properties DEC-331 requires, and the names the release scripts pin
 // against the workflow itself, so a rename or a mode-gating regression is a red
 // test rather than a silent pass.
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,7 +15,7 @@ import {
 import { EXPECTED_FILES } from "../scripts/check-package.mjs";
 import { PUBLISH_JOB_NAME } from "../scripts/prove-staging-run.mjs";
 
-const root = join(import.meta.dir, "..");
+const root = join(import.meta.dirname, "..");
 const release = readFileSync(
   join(root, ".github/workflows/release.yml"),
   "utf8",

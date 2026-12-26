@@ -2,7 +2,7 @@
 // and adapted for @opum-ai/tracker. They exercise the pure decisions the
 // workflows delegate to these scripts, both the accepting and the refusing
 // direction for each, with no registry, token, runner or network.
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -236,7 +236,7 @@ test("prepareVersionSource sets src/version.ts and refuses a missing line", () =
   ).toThrow();
   expect(() => prepareVersionSource(source, "9.9.9")).toThrow();
   const real = readFileSync(
-    join(import.meta.dir, "..", "src", "version.ts"),
+    join(import.meta.dirname, "..", "src", "version.ts"),
     "utf8",
   );
   expect(prepareVersionSource(real, "1.0.0")).toContain(
@@ -267,7 +267,7 @@ test("assertManifest accepts dev and release tracker manifests and refuses drift
 });
 
 test("EXPECTED_FILES is the exact packed set of the repository's shipped sources", () => {
-  const root = join(import.meta.dir, "..");
+  const root = join(import.meta.dirname, "..");
   const files: string[] = ["LICENSE", "README.md", "package.json"];
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir)) {
@@ -854,7 +854,7 @@ test("prepare-release-manifest.mjs CLI writes package.json and src/version.ts in
     for (const name of ["prepare-release-manifest.mjs", "is-main.mjs"]) {
       writeFileSync(
         join(work, "scripts", name),
-        readFileSync(join(import.meta.dir, "..", "scripts", name), "utf8"),
+        readFileSync(join(import.meta.dirname, "..", "scripts", name), "utf8"),
       );
     }
     writeFileSync(
@@ -1125,7 +1125,7 @@ test("assertPackedTree accepts the exact tracker package tree", () => {
 });
 
 test("every import in the repository's shipped tracker sources is allowed", () => {
-  const root = join(import.meta.dir, "..");
+  const root = join(import.meta.dirname, "..");
   const deps = { zod: "4.4.3" };
   const sources = EXPECTED_FILES.filter((path) => path.endsWith(".ts"));
   expect(sources.length).toBeGreaterThan(15);

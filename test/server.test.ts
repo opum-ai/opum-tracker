@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { createHash } from "node:crypto";
 
 import type { LoadedRecord } from "../src/application/load-tracker.ts";

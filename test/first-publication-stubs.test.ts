@@ -1,6 +1,6 @@
 // OTRK-13: the reservation stub packer, copied from opum-core's OCORE-2 test
 // and adapted for @opum-ai/tracker.
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,7 +63,7 @@ test("the committed stub bins print the reservation notice and exit 1", () => {
       process.execPath,
       [
         join(
-          import.meta.dir,
+          import.meta.dirname,
           "..",
           "release",
           "first-publication",
@@ -82,7 +82,7 @@ test("the committed stub bins print the reservation notice and exit 1", () => {
 
 test("the ruled notice is carried verbatim by the manifest, bin, packer and runbook", async () => {
   const NOTICE = "not released yet; Opum Tracker ships with Opum 1.0.0";
-  const repo = join(import.meta.dir, "..");
+  const repo = join(import.meta.dirname, "..");
   expect(LAUNCHER_NOTICE).toBe(NOTICE);
   const manifest = JSON.parse(
     await readFile(

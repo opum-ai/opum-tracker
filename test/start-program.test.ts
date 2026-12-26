@@ -5,7 +5,7 @@
 // node_modules/.bin, or a link from outside into the project. The positive
 // controls prove the same fakes in a folder outside the project do start, so
 // the test can see them.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,

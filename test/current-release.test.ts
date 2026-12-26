@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -345,7 +345,7 @@ test("only current-release.ts spawns a program, and only data/start-program.ts p
   const starts =
     /\b(?:spawnSync|spawn|execFile|execSync|fork)\s*\(|from "node:child_process"/g;
   const plans = /export function (?:planStart|findProgram)/g;
-  const src = join(import.meta.dir, "..", "src");
+  const src = join(import.meta.dirname, "..", "src");
   const spawning: string[] = [];
   const planning: string[] = [];
   let read = 0;

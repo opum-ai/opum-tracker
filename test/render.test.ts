@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 
 import { buildIssueRows } from "../src/application/issues.ts";
 import type { LoadedRecord } from "../src/application/load-tracker.ts";
