@@ -11,14 +11,13 @@
 //     @opum-ai/context@1.0.1 are installed with npm, and the tracker's own
 //     src/data/start-program.ts finds and starts both. A probe package
 //     installed the same way receives an argument containing &, % and "
-//     whole. A fake cmd.exe and sh sit on PATH and must never run: the
-//     tracker starts programs by their full path, never through a shell.
+//     whole. For all three, on every system, the first word of what is
+//     started is the Node that runs this script.
 //
 // The compiled program must exist: run the build before this script.
 // Nothing is published.
 import { spawn, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -289,19 +288,14 @@ function installPublishedCommands(work) {
   return toolsBin;
 }
 
-function installFakeShells(work) {
-  const dir = join(work, "fake-shell");
-  mkdirSync(dir, { recursive: true });
-  const marker = join(work, "shell-ran.txt");
-  for (const name of ["cmd.exe", "cmd", "sh", "bash"]) {
-    const file = join(dir, name);
-    writeFileSync(
-      file,
-      `#!/bin/sh\nprintf '%s\\n' "ran $0" >> ${JSON.stringify(marker)}\nexit 1\n`,
+/** Plan a start and require that the tracker's own Node is what starts. */
+function planNodeStart(name, args, options) {
+  const plan = planStart(name, args, options);
+  if (plan.argv[0] !== process.execPath)
+    throw new Error(
+      `${name} is started with ${plan.argv[0]}, expected the tracker's own Node ${process.execPath}`,
     );
-    chmodSync(file, 0o755);
-  }
-  return { dir, marker };
+  return plan;
 }
 
 export async function main() {
@@ -364,18 +358,10 @@ export async function main() {
     // Spec test 19: the published commands, found and started by the
     // tracker's own start-program rule.
     const toolsBin = installPublishedCommands(work);
-    const { dir: fakeShellDir, marker } = installFakeShells(work);
-    const startEnv = nodeOnlyEnvironment(
-      home,
-      [toolsBin, fakeShellDir].join(delimiter),
-    );
+    const startEnv = nodeOnlyEnvironment(home, toolsBin);
 
     const startOptions = { project, env: startEnv };
-    const tasks = planStart("opum-tasks", ["--version"], startOptions);
-    if (process.platform === "win32" && tasks.argv[0] !== process.execPath)
-      throw new Error(
-        `opum-tasks is started with ${tasks.argv[0]}, expected the tracker's own Node ${process.execPath}`,
-      );
+    const tasks = planNodeStart("opum-tasks", ["--version"], startOptions);
     const tasksResult = run(tasks.argv[0], tasks.argv.slice(1), {
       env: tasks.env,
       cwd: work,
@@ -385,7 +371,7 @@ export async function main() {
         `opum-tasks answered exit ${tasksResult.status} with ${JSON.stringify(tasksResult.stdout.trim())}, expected ${TASKS_VERSION}`,
       );
 
-    const context = planStart("opum-context", ["--version"], startOptions);
+    const context = planNodeStart("opum-context", ["--version"], startOptions);
     const contextResult = run(context.argv[0], context.argv.slice(1), {
       env: context.env,
       cwd: work,
@@ -398,7 +384,7 @@ export async function main() {
         `opum-context answered exit ${contextResult.status} with ${JSON.stringify(contextResult.stdout.trim())}, expected ${CONTEXT_VERSION}`,
       );
 
-    const probe = planStart(
+    const probe = planNodeStart(
       "opum-tracker-start-probe",
       [PROBE_ARGUMENT],
       startOptions,
@@ -414,13 +400,8 @@ export async function main() {
       throw new Error(
         `the probe received ${JSON.stringify(probeResult.stdout.trim())} (exit ${probeResult.status}), expected the argument with &, % and " whole`,
       );
-    if (existsSync(marker))
-      throw new Error(
-        "a shell ran while programs were started; the tracker must start programs by their full path, never through a shell",
-      );
-
     process.stdout.write(
-      `start-file OK on ${process.platform}/${process.arch}: Node ${process.version}, page from the packed program, ${TASKS_VERSION} and ${CONTEXT_VERSION} found and started, the ${JSON.stringify(PROBE_ARGUMENT)} argument whole, no shell started\n`,
+      `start-file OK on ${process.platform}/${process.arch}: Node ${process.version}, page from the packed program, ${TASKS_VERSION} and ${CONTEXT_VERSION} found and started, the ${JSON.stringify(PROBE_ARGUMENT)} argument whole, all three started with ${process.execPath}\n`,
     );
     return 0;
   } finally {
