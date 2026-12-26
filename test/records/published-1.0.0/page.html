@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opum Tracker — legacy</title>
+<style>
+:root { color-scheme: light dark; --line: #d9d9d9; --muted: #6b6b6b; --accent: #2f6f4f; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+header { padding: 20px 24px 0; border-bottom: 1px solid var(--line); }
+.brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+header h1 { margin: 4px 0 2px; font-size: 24px; }
+.muted { color: var(--muted); margin: 0 0 12px; }
+nav { display: flex; gap: 4px; }
+nav button { border: 0; background: none; padding: 10px 14px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
+nav button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+main { padding: 20px 24px 48px; max-width: 1200px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+.banner { border: 1px solid #c9a227; background: #fff8dc; color: #4a3a00; padding: 10px 12px; border-radius: 6px; margin-bottom: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.tiles div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.tiles dt { font-size: 12px; color: var(--muted); }
+.tiles dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; }
+.release { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.release div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.release dt { font-size: 12px; color: var(--muted); }
+.release dd { margin: 2px 0 0; font-weight: 600; }
+.progress .bar { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; }
+.progress .bar span { display: block; height: 100%; background: var(--accent); }
+.progress p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+td.num { font-variant-numeric: tabular-nums; }
+td, dd, h1 { unicode-bidi: isolate; }
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; unicode-bidi: isolate; }
+.chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
+.pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.pill.sec { background: #fbe3d6; color: #7a2e00; }
+.count { color: var(--muted); font-size: 13px; margin-left: 6px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.controls input[type="search"] { flex: 1 1 240px; padding: 6px 8px; font: inherit; }
+.controls select { padding: 6px 8px; font: inherit; }
+.check { font-size: 14px; }
+.labels { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.labels li { display: flex; align-items: center; }
+.milestone { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.milestone h3 { margin: 0 0 6px; font-size: 15px; }
+.milestone-description { margin: 6px 0; }
+.pill.status { background: #e8f0ea; color: #224d36; }
+.milestone-tasks { margin: 8px 0 0; padding-left: 20px; }
+.milestone-tasks li { margin: 2px 0; unicode-bidi: isolate; }
+.milestone-tasks .missing { color: #7a2e00; }
+.empty { color: var(--muted); }
+.more { margin-top: 12px; }
+button#more { padding: 6px 10px; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Opum Tracker</div>
+  <h1>legacy</h1>
+  <p class="muted">.quest · legacy</p>
+  <nav>
+    <button type="button" data-view="overview" aria-selected="true">Overview</button>
+    <button type="button" data-view="issues" aria-selected="false">Issues</button>
+    <button type="button" data-view="release" aria-selected="false">Current release</button>
+    <button type="button" data-view="decisions" aria-selected="false">Decisions</button>
+    <button type="button" data-view="planner" aria-selected="false">Planner</button>
+  </nav>
+</header>
+<main>
+  <section id="view-overview" class="view">
+    
+    <h2>Tasks</h2>
+    <dl class="tiles">
+  <div><dt>Open</dt><dd>1</dd></div>
+  <div><dt>In Progress</dt><dd>0</dd></div>
+  <div><dt>To Do</dt><dd>1</dd></div>
+  <div><dt>Done</dt><dd>0</dd></div>
+  <div><dt>Other</dt><dd>0</dd></div>
+  <div><dt>Total</dt><dd>1</dd></div>
+</dl>
+<div class="progress" role="img" aria-label="0 of 1 acceptance criteria met">
+  <div class="bar"><span style="width:0%"></span></div>
+  <p>0 / 1 acceptance criteria met</p>
+</div>
+    <h2>Recent activity</h2>
+    <table class="recent">
+  <thead><tr><th>Updated</th><th>ID</th><th>Title</th><th>Status</th></tr></thead>
+  <tbody>
+<tr>
+  <td>2026-12-02</td>
+  <td><code>OTRK-102</code></td>
+  <td>Legacy-layout active task</td>
+  <td>To Do</td>
+</tr>
+  </tbody>
+</table>
+    <h2>Labels</h2>
+    <ul class="labels">
+<li><span class="chip">fixture</span><span class="count">1</span></li>
+</ul>
+  </section>
+  <section id="view-issues" class="view" hidden>
+    <h2>Issues</h2>
+    <div class="controls">
+  <input id="q" type="search" placeholder="Search id, title or label" aria-label="Search">
+  <select id="status" aria-label="Status filter">
+    <option value="open" selected>Open</option>
+    <option value="To Do">To Do</option>
+    <option value="In Progress">In Progress</option>
+    <option value="Done">Done</option>
+    <option value="all">All</option>
+  </select>
+  <label class="check"><input id="sec" type="checkbox"> Security only</label>
+  <span id="count" class="count" aria-live="polite">1 of 1</span>
+</div>
+<table id="issues-table">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Labels</th><th>Criteria</th><th>Updated</th><th>Location</th></tr></thead>
+  <tbody>
+<tr data-id="otrk-102" data-title="legacy-layout active task" data-labels="[&quot;fixture&quot;]" data-status="todo" data-terminal="false" data-security="false" data-index="0">
+  <td><code>OTRK-102</code></td>
+  <td>Legacy-layout active task</td>
+  <td>To Do</td>
+  <td><span class="chip">fixture</span></td>
+  <td class="num">0/1</td>
+  <td>2026-12-02</td>
+  <td>tasks</td>
+</tr>
+  </tbody>
+</table>
+<div class="more"><button id="more" type="button" hidden>Show 200 more</button></div>
+  </section>
+  <section id="view-release" class="view" hidden>
+    <h2>Current release</h2>
+    <p class="empty">No release recorded.</p>
+  </section>
+  <section id="view-decisions" class="view" hidden>
+    <h2>Decisions</h2>
+    <p class="empty">No decisions recorded.</p>
+    <h2>Open questions</h2>
+    <p class="empty">No open questions.</p>
+    <h2>To-dos</h2>
+    <table class="todos">
+  <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Priority</th><th>Type</th></tr></thead>
+  <tbody>
+<tr>
+  <td><code>OTRK-102</code></td>
+  <td>Legacy-layout active task</td>
+  <td>To Do</td>
+  <td>high</td>
+  <td>feature</td>
+</tr>
+  </tbody>
+</table>
+  </section>
+  <section id="view-planner" class="view" hidden>
+    <h2>Planner</h2>
+    <p class="empty">No milestones recorded.</p>
+  </section>
+</main>
+<script>
+(function () {
+  var views = {
+    overview: document.getElementById('view-overview'),
+    issues: document.getElementById('view-issues'),
+    release: document.getElementById('view-release'),
+    decisions: document.getElementById('view-decisions'),
+    planner: document.getElementById('view-planner')
+  };
+  var navButtons = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
+  function show(name) {
+    Object.keys(views).forEach(function (key) {
+      views[key].hidden = key !== name;
+    });
+    navButtons.forEach(function (button) {
+      button.setAttribute('aria-selected', String(button.dataset.view === name));
+    });
+  }
+  navButtons.forEach(function (button) {
+    button.addEventListener('click', function () { show(button.dataset.view); });
+  });
+  show('overview');
+
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#issues-table tbody tr[data-id]'));
+  if (rows.length === 0) return;
+  var q = document.getElementById('q');
+  var status = document.getElementById('status');
+  var sec = document.getElementById('sec');
+  var more = document.getElementById('more');
+  var count = document.getElementById('count');
+  var PAGE = 100;
+  var STEP = 200;
+  var limit = PAGE;
+
+  function statusOk(row, value) {
+    if (value === 'all') return true;
+    if (value === 'open') return row.dataset.terminal !== 'true';
+    if (value === 'To Do') return row.dataset.status === 'todo';
+    if (value === 'In Progress') return row.dataset.status === 'inprogress';
+    if (value === 'Done') return row.dataset.status === 'done';
+    return true;
+  }
+
+  function labelsOf(row) {
+    try { return JSON.parse(row.dataset.labels || '[]'); } catch (e) { return []; }
+  }
+
+  function labelMatches(labels, term) {
+    for (var i = 0; i < labels.length; i += 1) {
+      if (String(labels[i]).toLowerCase().indexOf(term) !== -1) return true;
+    }
+    return false;
+  }
+
+  function apply() {
+    var term = (q.value || '').trim().toLowerCase();
+    var matched = 0;
+    var shown = 0;
+    rows.forEach(function (row) {
+      var matches = !term ||
+        row.dataset.id.indexOf(term) !== -1 ||
+        row.dataset.title.indexOf(term) !== -1 ||
+        labelMatches(labelsOf(row), term);
+      var ok = matches &&
+        statusOk(row, status.value) &&
+        (!sec.checked || row.dataset.security === 'true');
+      if (!ok) { row.hidden = true; return; }
+      matched += 1;
+      if (shown < limit) { row.hidden = false; shown += 1; }
+      else { row.hidden = true; }
+    });
+    more.hidden = matched <= limit;
+    count.textContent = matched === 0 ? 'No matches' : shown + ' of ' + matched;
+  }
+
+  q.addEventListener('input', apply);
+  status.addEventListener('change', apply);
+  sec.addEventListener('change', apply);
+  more.addEventListener('click', function () { limit += STEP; apply(); });
+  apply();
+})();
+</script>
+</body>
+</html>
