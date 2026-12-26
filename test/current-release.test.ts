@@ -362,7 +362,8 @@ test("only current-release.ts spawns a program, and only data/start-program.ts p
 });
 
 test("git is found by the tracker's start rule: PATH folders only, outside the project", () => {
-  expect(findProgram("git", { project: process.cwd() })).toBe(
+  const here = process.cwd();
+  expect(findProgram("git", { project: here, startFolder: here })).toBe(
     join(realGitDirectory(), "git"),
   );
 });

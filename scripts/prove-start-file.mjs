@@ -362,7 +362,11 @@ export async function main() {
     const toolsBin = installPublishedCommands(work);
     const startEnv = nodeOnlyEnvironment(home, toolsBin);
 
-    const startOptions = { project: projectFolder(project), env: startEnv };
+    const startOptions = {
+      project: projectFolder(project),
+      startFolder: project,
+      env: startEnv,
+    };
     const tasks = planNodeStart("opum-tasks", ["--version"], startOptions);
     const tasksResult = run(tasks.argv[0], tasks.argv.slice(1), {
       env: tasks.env,

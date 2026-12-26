@@ -138,6 +138,7 @@ function runGit(root: string, args: readonly string[]): GitOrError {
     const plan = planStart("git", ["-C", root, ...args], {
       env: gitEnvironment(),
       project: projectFolder(root),
+      startFolder: root,
     });
     const result = spawnSync(plan.argv[0], plan.argv.slice(1), {
       encoding: "utf8",

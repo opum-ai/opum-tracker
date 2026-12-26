@@ -8,6 +8,8 @@
  *
  *   - only absolute PATH folders outside the project count, also when a link
  *     leads into the project;
+ *   - nothing is started from the node_modules/.bin of a folder above the
+ *     start folder;
  *   - a program is started by its full path, never through a shell;
  *   - a Windows command file is only read, to find the Node program behind it;
  *     without one, nothing is started;
@@ -16,7 +18,7 @@
  *   - a program that is not a Node program is started by its full path; on
  *     Windows only an `.exe`;
  *   - a program, or the Node file behind a command file, whose real path is in
- *     the project is not started;
+ *     the project or directly in such a node_modules/.bin is not started;
  *   - the started program gets the same cleaned PATH and
  *     `NoDefaultCurrentDirectoryInExePath=1`.
  */
@@ -58,6 +60,9 @@ export interface StartPlan {
 export interface StartOptions {
   /** From {@link projectFolder}: nothing inside it may decide what starts. */
   readonly project: string;
+  /** The folder the tracker was started for: the node_modules/.bin of every
+   * folder above it decides nothing either. */
+  readonly startFolder: string;
   readonly env?: StartEnvironment;
   readonly platform?: NodeJS.Platform;
   /** The Node that runs the tracker. Defaults to the running process's own. */
@@ -155,29 +160,60 @@ function comparable(path: string, windows: boolean): string {
   return windows ? path.toLowerCase() : path;
 }
 
+/** The real node_modules/.bin of every folder above `folder`, up to the root
+ * of the disk. One that does not exist or cannot be resolved is skipped. */
+function binFoldersAbove(folder: string): readonly string[] {
+  const found: string[] = [];
+  for (let below = folder; dirname(below) !== below; below = dirname(below)) {
+    try {
+      found.push(
+        realpathSync.native(join(dirname(below), "node_modules", ".bin")),
+      );
+    } catch {
+      // Missing or not resolvable: nothing can be started from it.
+    }
+  }
+  return found;
+}
+
 /**
- * False when the path is the project or inside it, also through a link. Both
- * sides are the system's own spelling of the real path, so another spelling of
- * the same folder (upper or lower case, a Windows short name) still counts.
+ * Whether a folder on PATH, or a program file, may decide what starts. False
+ * when its real path is the project or inside it, and when the folder, or the
+ * folder that really holds the file, is the node_modules/.bin of a folder above
+ * the start folder. All sides are the system's own spelling of the real path,
+ * so a link or another spelling of the same folder (upper or lower case, a
+ * Windows short name) still counts.
  */
-function outsideProject(path: string, options: StartOptions): boolean {
+function mayStartFrom(
+  path: string,
+  kind: "folder" | "file",
+  options: StartOptions,
+): boolean {
   let realPath: string;
   let realProject: string;
+  let realStart: string;
   try {
     realPath = realpathSync.native(path);
     realProject = realpathSync.native(options.project);
+    realStart = realpathSync.native(options.startFolder);
   } catch {
-    // A path that cannot be resolved cannot be proven outside the project.
+    // A path that cannot be resolved cannot be proven allowed.
     return false;
   }
   const windows = (options.platform ?? process.platform) === "win32";
-  const base = comparable(realProject, windows);
+  const project = comparable(realProject, windows);
   const candidate = comparable(realPath, windows);
   // The real paths follow the host's separator; the host's `sep` splits them.
-  return candidate !== base && !candidate.startsWith(`${base}${sep}`);
+  if (candidate === project || candidate.startsWith(`${project}${sep}`))
+    return false;
+  const holder = kind === "folder" ? candidate : dirname(candidate);
+  return !binFoldersAbove(realStart).some(
+    (bin) => comparable(bin, windows) === holder,
+  );
 }
 
-/** The PATH folders that may count: absolute, outside the project. */
+/** The PATH folders that may count: absolute, and allowed by
+ * {@link mayStartFrom}. */
 function allowedPathDirectories(
   env: StartEnvironment,
   options: StartOptions,
@@ -191,7 +227,7 @@ function allowedPathDirectories(
     const entry = windows ? stripQuotes(part) : part;
     if (entry === "" || entry === ".") continue;
     if (!isAbsoluteFolder(entry, windows)) continue;
-    if (!outsideProject(entry, options)) continue;
+    if (!mayStartFrom(entry, "folder", options)) continue;
     directories.push(entry);
   }
   return directories;
@@ -268,8 +304,8 @@ function isExecutableFile(candidate: string, windows: boolean): boolean {
   }
 }
 
-/** False when the program found is, behind its links, in the project. */
-function isProgramOutsideProject(
+/** False when the program found may not start for what is behind its links. */
+function mayStartProgram(
   candidate: string,
   windows: boolean,
   options: StartOptions,
@@ -280,7 +316,7 @@ function isProgramOutsideProject(
     // The Windows store link cannot be followed; its folder already counted.
     return windows;
   }
-  return outsideProject(candidate, options);
+  return mayStartFrom(candidate, "file", options);
 }
 
 /**
@@ -312,10 +348,10 @@ function nodeShebang(path: string): readonly string[] | null {
 }
 
 /**
- * Find a program on PATH and return its full path, or null. A program whose
- * real path is in the project is never a hit. Only absolute
- * PATH folders outside the project are read, so the current folder counts
- * only when it stands on PATH as an absolute path outside the project. On
+ * Find a program on PATH and return its full path, or null. A program that
+ * {@link mayStartFrom} refuses is never a hit. Only absolute PATH folders that
+ * it allows are read, so the current folder counts only when it stands on PATH
+ * as such an absolute path. On
  * Windows the PATHEXT extensions narrowed to .exe, .cmd and .bat are tried in
  * order, and a name without an extension is never a hit.
  */
@@ -331,7 +367,7 @@ export function findProgram(
       const candidate = join(directory, name + suffix);
       if (
         isExecutableFile(candidate, windows) &&
-        isProgramOutsideProject(candidate, windows, options)
+        mayStartProgram(candidate, windows, options)
       )
         return candidate;
     }
@@ -452,9 +488,9 @@ export function planStart(
         `cannot start ${found}: it names no Node program, and the tracker never runs a command file through a shell. Nothing was started. Install ${basename(found).replace(/\.(?:cmd|bat)$/i, "")} with npm, or put its .exe on PATH.`,
       );
     }
-    if (!outsideProject(named.entry, options)) {
+    if (!mayStartFrom(named.entry, "file", options)) {
       throw startRefused(
-        `cannot start ${found}: the Node program it names is in the project. Nothing was started.`,
+        `cannot start ${found}: the Node program it names is in the project or in the node_modules/.bin of a folder above. Nothing was started.`,
       );
     }
     const node = options.node ?? process.execPath;

@@ -109,7 +109,7 @@ function scene(): Work {
 }
 
 function baseOptions(work: Work): StartOptions {
-  return { project: work.project, env: {} };
+  return { project: work.project, startFolder: work.project, env: {} };
 }
 
 /** PATH of the given entries only, so the negative cases cannot see the
@@ -228,6 +228,7 @@ test.skipIf(process.platform === "win32")(
       planStart("fake", [], {
         platform: "win32",
         project: work.project,
+        startFolder: work.project,
         env: { Path: dir, PATHEXT: ".CMD" },
       });
     } catch (error) {
@@ -294,7 +295,11 @@ test.skipIf(!diskIgnoresCase())(
         const file = process.platform === "win32" ? `${name}.EXE` : name;
         writeFake(join(work.project, "bin"), file, work.markers[name] ?? "");
         expect(
-          findProgram(name, { project, env: { PATH: entry } }),
+          findProgram(name, {
+            project,
+            startFolder: project,
+            env: { PATH: entry },
+          }),
           `${name} in ${entry} for ${project}`,
         ).toBeNull();
       }
@@ -388,6 +393,7 @@ test.skipIf(process.platform === "win32").each(HOME_CASES)(
     writeDotGit(where === "home" ? work.home : work.above, dotGit);
     const options = {
       project: projectFolder(work.start, work.home),
+      startFolder: work.start,
       env: { PATH: pathWith([work.inStart, work.inHome]) },
     };
     expect(runPlan(planStart("git", [], options)).status).toBe(0);
@@ -409,6 +415,7 @@ test.skipIf(process.platform === "win32").each(["folder", "file"] as const)(
     writeFake(top, "git", topMarker);
     const options = {
       project: projectFolder(work.start, work.home),
+      startFolder: work.start,
       env: { PATH: pathWith([top, work.inHome]) },
     };
     expect(runPlan(planStart("git", [], options)).status).toBe(0);
@@ -529,6 +536,7 @@ test("on Windows a command file is read for the Node program behind it, which Tr
   const plan = planStart("fake", ['a&b%c"d'], {
     platform: "win32",
     project: work.project,
+    startFolder: work.project,
     env: { Path: dir, PATHEXT: ".CMD;.EXE" },
     node: trackerNode,
   });
@@ -547,6 +555,7 @@ test("on Windows a command file without a Node program behind it starts nothing"
     planStart("fake", [], {
       platform: "win32",
       project: work.project,
+      startFolder: work.project,
       env: { Path: dir, PATHEXT: ".CMD;.EXE" },
     });
   } catch (error) {
@@ -567,6 +576,7 @@ test("on Windows a program that is not a Node program is started only as an .exe
   const options = {
     platform: "win32" as const,
     project: work.project,
+    startFolder: work.project,
     env: { Path: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
   };
   // The candidate carries the PATHEXT spelling, as it would on Windows.
@@ -598,8 +608,130 @@ test("on Windows the cleaned PATH keeps only absolute folders outside the projec
   const plan = planStart("git", [], {
     platform: "win32",
     project: work.project,
+    startFolder: work.project,
     env,
   });
   // The cleaned PATH carries the unquoted folder names.
   expect(plan.env.Path).toBe(`${dir};${work.outside}`);
 });
+
+/**
+ * A start folder two folders below `above`, a fake git in the
+ * node_modules/.bin of `above` and one in its bin folder, and a link from an
+ * outside folder to that .bin.
+ */
+function aboveScene() {
+  const above = tempDir("otrk18-above-");
+  const repository = join(above, "a");
+  const start = join(repository, "b");
+  const bin = join(above, "node_modules", ".bin");
+  const plain = join(above, "bin");
+  const outside = tempDir("otrk18-above-outside-");
+  const link = join(outside, "link");
+  const binMarker = join(above, "started-bin-git.txt");
+  const plainMarker = join(above, "started-plain-git.txt");
+  mkdirSync(start, { recursive: true });
+  writeFake(bin, "git", binMarker);
+  writeFake(plain, "git", plainMarker);
+  symlinkSync(bin, link, "junction");
+  const options = (path: readonly string[]): StartOptions => ({
+    project: projectFolder(start, join(above, "no-home")),
+    startFolder: start,
+    env: { PATH: pathWith(path) },
+  });
+  return {
+    above,
+    repository,
+    bin,
+    plain,
+    outside,
+    link,
+    binMarker,
+    plainMarker,
+    options,
+  };
+}
+
+const ABOVE_CASES = [
+  { title: "without .git", dotGit: false, through: "bin" },
+  { title: "above a repository", dotGit: true, through: "bin" },
+  { title: "reached through a link", dotGit: false, through: "link" },
+] as const;
+
+test.skipIf(process.platform === "win32").each(ABOVE_CASES)(
+  "a git in the node_modules/.bin of a folder above does not start ($title), one in its bin folder does",
+  ({ dotGit, through }) => {
+    const work = aboveScene();
+    if (dotGit) writeDotGit(work.repository, "folder");
+    const entry = work[through];
+    expect(findProgram("git", work.options([entry]))).toBeNull();
+    const plan = planStart("git", [], work.options([entry, work.plain]));
+    expect(plan.env.PATH).toBe(work.plain);
+    expect(runPlan(plan).status).toBe(0);
+    expect(markerLines(work.plainMarker).length).toBe(1);
+    expect(markerLines(work.binMarker)).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a node_modules/.bin between the start folder and the top of its repository does not count, also as a link that leads outside",
+  () => {
+    const work = aboveScene();
+    writeDotGit(work.repository, "folder");
+    const inRepository = join(work.repository, "node_modules");
+    const linkedBin = join(inRepository, ".bin");
+    const target = join(work.outside, "target");
+    mkdirSync(inRepository);
+    writeFake(target, "git", work.binMarker);
+    symlinkSync(target, linkedBin);
+    const plan = planStart(
+      "git",
+      [],
+      work.options([linkedBin, target, work.plain]),
+    );
+    expect(plan.env.PATH).toBe(work.plain);
+    expect(plan.argv[1]).toBe(realpathSync.native(join(work.plain, "git")));
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a link in an outside folder to a file that lies in a node_modules/.bin above is not started",
+  () => {
+    const work = aboveScene();
+    const linked = join(work.outside, "linked");
+    mkdirSync(linked);
+    symlinkSync(join(work.bin, "git"), join(linked, "git"));
+    expect(findProgram("git", work.options([linked]))).toBeNull();
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a global installation starts: an outside folder's own link to a file in a node_modules above",
+  () => {
+    const work = aboveScene();
+    const marker = join(work.above, "started-global-git.txt");
+    const installed = writeFake(
+      join(work.above, "node_modules", "package"),
+      "git",
+      marker,
+    );
+    const global = join(work.outside, "global");
+    mkdirSync(global);
+    symlinkSync(installed, join(global, "git"));
+    const plan = planStart("git", [], work.options([work.bin, global]));
+    expect(plan.env.PATH).toBe(global);
+    expect(plan.argv[1]).toBe(realpathSync.native(installed));
+    expect(runPlan(plan).status).toBe(0);
+    expect(markerLines(marker).length).toBe(1);
+    expect(markerLines(work.binMarker)).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32" || !diskIgnoresCase())(
+  "another spelling in upper or lower case of a node_modules/.bin above is that folder (skipped when the disk tells case apart)",
+  () => {
+    const work = aboveScene();
+    const shouting = join(work.above, "NODE_MODULES", ".BIN");
+    expect(findProgram("git", work.options([shouting]))).toBeNull();
+  },
+);
