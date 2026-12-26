@@ -10,9 +10,11 @@ try {
     err: (line) => console.error(line),
   });
 
-  // `null` means a server is running and must keep the process alive.
-  if (code !== null) process.exit(code);
+  // `null` means a server is running and keeps the process alive. The exit
+  // code is only set, never forced with process.exit: a pipe is written
+  // asynchronously, and the process ends once everything has been delivered.
+  if (code !== null) process.exitCode = code;
 } catch (error) {
   console.error(`opum-tracker: ${formatLoadError(error)}`);
-  process.exit(1);
+  process.exitCode = 1;
 }

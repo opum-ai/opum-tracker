@@ -129,6 +129,9 @@ jobs:
       - name: prove the packed start file on Node, and the published commands
         shell: bash
         run: node scripts/prove-start-file.mjs
+      - name: large output through a slow pipe
+        shell: bash
+        run: npx --no-install vitest run test/large-output.test.ts
       - name: compare with the 1.0.0 records
         shell: bash
         run: npx --no-install vitest run test/published-1.0.0.test.ts
