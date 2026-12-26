@@ -18,6 +18,12 @@ entry point and the only one that carries `okf_version`.
 ## Decisions
 
 - [Adopt the Opum Tracker design from opum-doc](adr/0001-adopt-the-opum-tracker-design-from-opum-doc.md) — the read-only boundary, the data-directory contract, and the legacy `.quest/` import.
+- [Build Opum Tracker on Node and React, and read through the commands of Opum Tasks and Opum Context](adr/0002-build-on-node-and-react-and-read-through-commands.md) — Node 22, a React page, no database.
+
+## Specs
+
+- [Opum Tracker stage 1: see everything, live](specs/tracker-stage-1.md) — what the live page shows, and its 22 tests.
+- [Opum Tracker stage 1: technical design](specs/tracker-stage-1-design.md) — how it's built, in six steps.
 
 ## Runbooks
 
