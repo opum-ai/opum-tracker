@@ -1,0 +1,338 @@
+// OTRK-18, spec test 20: the tracker starts a program only from an absolute
+// PATH folder outside the project. Fake git, opum-tasks, quest, opum-context,
+// lore and node inside the project are never started, also when PATH holds an
+// empty entry, ".", a relative folder, a folder in the project, its
+// node_modules/.bin, or a link from outside into the project. The positive
+// controls prove the same fakes in a folder outside the project do start, so
+// the test can see them.
+import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+
+import {
+  findProgram,
+  planStart,
+  startRefusal,
+  type StartOptions,
+  type StartPlan,
+} from "../src/data/start-program.ts";
+
+const NAMES = [
+  "git",
+  "opum-tasks",
+  "quest",
+  "opum-context",
+  "lore",
+  "node",
+] as const;
+
+const created: string[] = [];
+afterAll(() => {
+  for (const dir of created) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  created.push(dir);
+  return dir;
+}
+
+/** A fake program that appends its received argv to a marker when it starts.
+ * The shebang names the real Node absolutely, so a fake `node` does not recurse
+ * into itself. */
+function writeFake(directory: string, name: string, marker: string): string {
+  mkdirSync(directory, { recursive: true });
+  const file = join(directory, name);
+  writeFileSync(
+    file,
+    `#!${process.execPath}\nconst fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+  );
+  chmodSync(file, 0o755);
+  return file;
+}
+
+function runPlan(plan: StartPlan) {
+  return spawnSync(plan.argv[0], plan.argv.slice(1), {
+    encoding: "utf8",
+    env: plan.env,
+    timeout: 10_000,
+  });
+}
+
+interface Work {
+  readonly root: string;
+  readonly project: string;
+  readonly outside: string;
+  readonly link: string;
+  readonly home: string;
+  readonly markers: Record<string, string>;
+}
+
+/**
+ * The scene of test 20: a project with fakes at its root, in its bin folder
+ * and in its node_modules/.bin, the same fakes in a folder outside the
+ * project, and a link from outside into the project's bin folder.
+ */
+function scene(): Work {
+  const root = tempDir("otrk18-start-");
+  const project = join(root, "project");
+  const outside = join(root, "outside");
+  const link = join(root, "link");
+  const home = join(root, "home");
+  const markers: Record<string, string> = {};
+  mkdirSync(home);
+  for (const name of NAMES) {
+    const marker = join(root, `started-${name}.txt`);
+    markers[name] = marker;
+    writeFake(project, name, marker);
+    writeFake(join(project, "bin"), name, marker);
+    writeFake(join(project, "node_modules", ".bin"), name, marker);
+    writeFake(outside, name, marker);
+  }
+  symlinkSync(join(project, "bin"), link);
+  return { root, project, outside, link, home, markers };
+}
+
+function baseOptions(work: Work): StartOptions {
+  return { project: work.project, env: {} };
+}
+
+/** PATH of the given entries only, so the negative cases cannot see the
+ * positive control's folder. */
+function pathWith(entries: readonly string[]): string {
+  return entries.join(delimiter);
+}
+
+function markerLines(marker: string): readonly string[] {
+  if (!existsSync(marker)) return [];
+  return readFileSync(marker, "utf8")
+    .trimEnd()
+    .split("\n")
+    .filter((line) => line !== "");
+}
+
+test("fakes in the project never start, for each PATH entry of test 20", () => {
+  const work = scene();
+  const entries: readonly (readonly string[])[] = [
+    // An empty entry means the current folder; the fake sits at the root.
+    ["", ""],
+    // "." names the current folder the same way.
+    ["."],
+    // A relative folder resolves against the current folder.
+    ["bin"],
+    // A folder in the project, absolute.
+    [join(work.project, "bin")],
+    // The project's own node_modules/.bin.
+    [join(work.project, "node_modules", ".bin")],
+    // A link from outside into the project's bin folder.
+    [work.link],
+  ];
+  for (const kind of entries) {
+    const env = { PATH: pathWith(kind), HOME: work.home };
+    for (const name of NAMES) {
+      expect(
+        findProgram(name, { ...baseOptions(work), env }),
+        `${name} via ${JSON.stringify(kind)}`,
+      ).toBeNull();
+      let thrown: unknown;
+      try {
+        planStart(name, ["arg"], { ...baseOptions(work), env });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).not.toBeNull();
+      expect((thrown as NodeJS.ErrnoException).code).toBe("ENOENT");
+      expect(startRefusal(thrown)).toBeNull();
+      expect(
+        markerLines(work.markers[name] ?? ""),
+        `${name} via ${JSON.stringify(kind)}`,
+      ).toEqual([]);
+    }
+  }
+});
+
+test("the project folder itself on PATH is not a hit", () => {
+  const work = scene();
+  const env = { PATH: pathWith([work.project]), HOME: work.home };
+  for (const name of NAMES) {
+    expect(findProgram(name, { ...baseOptions(work), env })).toBeNull();
+  }
+});
+
+// The fakes are POSIX shebang scripts; on Windows the same start proof runs
+// in the CI start-file job (scripts/prove-start-file.mjs) with real programs.
+test.skipIf(process.platform === "win32")(
+  "positive control: the same fakes outside the project do start, and their arguments arrive whole",
+  () => {
+    const work = scene();
+    const env = { PATH: work.outside, HOME: work.home };
+    const args = ["--root", "a folder with spaces", 'quote"amp&percent%', ""];
+    for (const name of NAMES) {
+      const plan = planStart(name, args, { ...baseOptions(work), env });
+      expect(plan.argv[0]).toBe(join(work.outside, name));
+      const result = runPlan(plan);
+      expect(result.status).toBe(0);
+      expect(markerLines(work.markers[name] ?? "")).toEqual([
+        JSON.stringify(args),
+      ]);
+    }
+  },
+);
+
+test("a relative folder and an empty entry never count even when the fakes sit in the current folder", () => {
+  const work = scene();
+  const before = process.cwd();
+  process.chdir(work.project);
+  try {
+    for (const entry of ["", ".", "bin"]) {
+      const env = { PATH: pathWith([entry]), HOME: work.home };
+      for (const name of NAMES) {
+        expect(findProgram(name, { ...baseOptions(work), env })).toBeNull();
+      }
+    }
+  } finally {
+    process.chdir(before);
+  }
+});
+
+test("the started program gets the same cleaned PATH and no current-folder lookup", () => {
+  const work = scene();
+  const missing = join(work.root, "does-not-exist");
+  const env = {
+    PATH: [
+      "",
+      ".",
+      "relative",
+      join(work.project, "bin"),
+      join(work.project, "node_modules", ".bin"),
+      work.link,
+      missing,
+      work.outside,
+      dirname(process.execPath),
+    ].join(delimiter),
+    HOME: work.home,
+  };
+  const plan = planStart("git", [], { ...baseOptions(work), env });
+  expect(plan.env.PATH).toBe(
+    [work.outside, dirname(process.execPath)].join(delimiter),
+  );
+  expect(plan.env.NoDefaultCurrentDirectoryInExePath).toBe("1");
+  expect(plan.env.HOME).toBe(work.home);
+});
+
+test("a command that is a path is refused: the tracker looks up names only", () => {
+  const work = scene();
+  for (const command of ["./git", join(work.outside, "git"), "bin\\git"]) {
+    let thrown: unknown;
+    try {
+      planStart(command, [], {
+        ...baseOptions(work),
+        env: { PATH: work.outside },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(startRefusal(thrown)).not.toBeNull();
+  }
+});
+
+test("on Windows a command file is read for the Node program behind it, which Tracker's own Node starts", () => {
+  const work = scene();
+  const dir = tempDir("otrk18-win-");
+  const fakeNode = join(dir, "node.exe");
+  writeFileSync(fakeNode, "unused");
+  // The npm shape: node.exe is named, and the real entry is `%dp0%\fake.js`.
+  writeFileSync(
+    join(dir, "fake.cmd"),
+    '@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\n"%_prog%"  "%dp0%\\fake.js" %*\r\n',
+  );
+  writeFileSync(join(dir, "fake.js"), "export {};\n");
+  const trackerNode = join(dir, "tracker-node", "node.exe");
+  const plan = planStart("fake", ['a&b%c"d'], {
+    platform: "win32",
+    project: work.project,
+    env: { Path: dir, PATHEXT: ".CMD;.EXE" },
+    node: trackerNode,
+  });
+  // The Node that runs the tracker starts the entry, never the node.exe beside it.
+  expect(plan.argv[0]).toBe(trackerNode);
+  expect(plan.argv[1]).toBe(join(dir, "fake.js"));
+  expect(plan.argv[2]).toBe('a&b%c"d');
+});
+
+test("on Windows a command file without a Node program behind it starts nothing", () => {
+  const work = scene();
+  const dir = tempDir("otrk18-win-");
+  writeFileSync(join(dir, "fake.cmd"), "@ECHO off\r\necho hello\r\n");
+  let thrown: unknown;
+  try {
+    planStart("fake", [], {
+      platform: "win32",
+      project: work.project,
+      env: { Path: dir, PATHEXT: ".CMD;.EXE" },
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  const refusal = startRefusal(thrown);
+  expect(refusal).not.toBeNull();
+  expect(refusal).toContain("Nothing was started");
+  expect(refusal).toContain("fake.CMD");
+});
+
+test("on Windows a program that is not a Node program is started only as an .exe", () => {
+  const work = scene();
+  const dir = tempDir("otrk18-win-");
+  writeFileSync(join(dir, "tool.exe"), "");
+  writeFileSync(join(dir, "tool.com"), "");
+  writeFileSync(join(dir, "bare"), "");
+  const options = {
+    platform: "win32" as const,
+    project: work.project,
+    env: { Path: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+  };
+  // The candidate carries the PATHEXT spelling, as it would on Windows.
+  expect(findProgram("tool", options)).toBe(join(dir, "tool.EXE"));
+  const plan = planStart("tool", [], options);
+  expect(plan.argv[0]).toBe(join(dir, "tool.EXE"));
+  // The .com and the extensionless file are never a hit, whatever PATHEXT says.
+  expect(findProgram("other", options)).toBeNull();
+  const env = { ...options.env, PATHEXT: ".COM" };
+  writeFileSync(join(dir, "only.exe"), "");
+  // A PATHEXT without .exe still finds the .exe: it is the one extension the
+  // tracker starts, whatever PATHEXT lists.
+  expect(findProgram("only", { ...options, env })).toBe(join(dir, "only.EXE"));
+});
+
+test("on Windows the cleaned PATH keeps only absolute folders outside the project", () => {
+  const work = scene();
+  writeFake(work.outside, "git.exe", join(work.root, "started-win-git.txt"));
+  const dir = tempDir("otrk18-win-");
+  const env = {
+    Path: [
+      `".;quoted"`,
+      `"${dir}"`,
+      `"${work.outside}"`,
+      `"${work.project}\\bin"`,
+    ].join(";"),
+    HOME: work.home,
+  };
+  const plan = planStart("git", [], {
+    platform: "win32",
+    project: work.project,
+    env,
+  });
+  // The cleaned PATH carries the unquoted folder names.
+  expect(plan.env.Path).toBe(`${dir};${work.outside}`);
+});

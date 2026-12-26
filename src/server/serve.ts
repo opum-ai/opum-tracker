@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import type { CurrentRelease } from "../application/current-release.ts";
 import type { LoadedDecisions } from "../application/decisions.ts";
 import type { LoadedPlanner } from "../application/planner.ts";
@@ -99,34 +102,68 @@ export interface Server {
   stop(force?: boolean): void;
 }
 
-/** Serve on the loopback interface only. */
-export function startServer(options: ServerOptions): Server {
+/**
+ * Serve on the loopback interface only. Resolves once the port is bound, so a
+ * port conflict rejects (the caller prints one line and exits 1, as before).
+ */
+export function startServer(options: ServerOptions): Promise<Server> {
+  // The port is known only once the OS has bound it; the handler needs it for
+  // the Host check, so both are set from the listening callback. A request
+  // cannot arrive before that callback ran.
+  let port = 0;
   let handler: ((request: Request) => Response) | undefined;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: options.port ?? 0,
-    fetch: (request) =>
-      handler === undefined
+  const server = createServer((request, response) => {
+    const webRequest = new Request(
+      `http://127.0.0.1:${port}${request.url ?? "/"}`,
+      {
+        method: request.method ?? "GET",
+        headers: new Headers(
+          request.headers as Record<string, string | string[]>,
+        ),
+      },
+    );
+    const current = handler;
+    const webResponse =
+      current === undefined
         ? plain(503, "Server is starting")
-        : handler(request),
+        : current(webRequest);
+    const headers: Record<string, string> = {};
+    webResponse.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    void webResponse.text().then(
+      (body) => {
+        response.writeHead(webResponse.status, headers);
+        response.end(body);
+      },
+      () => {
+        response.destroy();
+      },
+    );
   });
-  const port = server.port;
-  if (port === undefined) {
-    throw new Error("Bun did not report the bound port");
-  }
-  handler = createHandler({
-    loaded: options.loaded,
-    repository: options.repository,
-    port,
-    release: options.release,
-    decisions: options.decisions,
-    planner: options.planner,
+
+  return new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(options.port ?? 0, "127.0.0.1", () => {
+      server.off("error", reject);
+      const address = server.address() as AddressInfo;
+      port = address.port;
+      handler = createHandler({
+        loaded: options.loaded,
+        repository: options.repository,
+        port,
+        release: options.release,
+        decisions: options.decisions,
+        planner: options.planner,
+      });
+      resolvePromise({
+        url: new URL(`http://127.0.0.1:${port}/`),
+        port,
+        stop: (force?: boolean) => {
+          if (force) server.closeAllConnections();
+          server.close();
+        },
+      });
+    });
   });
-  return {
-    url: server.url,
-    port,
-    stop: (force?: boolean) => {
-      server.stop(force);
-    },
-  };
 }

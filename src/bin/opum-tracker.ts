@@ -1,6 +1,6 @@
-#!/usr/bin/env bun
-import { main } from "../src/cli/main.ts";
-import { formatLoadError } from "../src/cli/error-display.ts";
+#!/usr/bin/env node
+import { main } from "../cli/main.ts";
+import { formatLoadError } from "../cli/error-display.ts";
 
 // A real top-level catch: any step main did not itself guard prints one line
 // instead of an uncaught stack trace.

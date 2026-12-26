@@ -1,41 +1,51 @@
-// OTRK-15: proves the packed @opum-ai/tracker start file on a real Node.
+// OTRK-18: proves the packed @opum-ai/tracker on a real Node on Linux, macOS
+// and Windows, for spec test 18 (first part) and spec test 19.
 //
-// It packs the package, installs the tarball globally with npm into a
-// temporary prefix with --ignore-scripts, and proves three states: without
-// Bun, with a too-old Bun (1.3.13), and with Bun 1.3.14. On Windows every state
-// runs from cmd and from PowerShell. Nothing is published, and no lifecycle
-// script runs on the runner.
-import { spawnSync } from "node:child_process";
+//   - It packs the package and installs the tarball with npm into a prefix
+//     whose path contains a space, with --ignore-scripts, so no lifecycle
+//     script runs on the runner.
+//   - Spec test 18: the packed program starts on Node with no Bun on PATH and
+//     shows the page; --version prints the manifest version; an argument with
+//     a space arrives whole (a wrong folder is named, exit 1).
+//   - Spec test 19: the published @opum-ai/tasks@1.0.1 and
+//     @opum-ai/context@1.0.1 are installed with npm, and the tracker's own
+//     src/data/start-program.ts finds and starts both. A probe package
+//     installed the same way receives an argument containing &, % and "
+//     whole. A fake cmd.exe and sh sit on PATH and must never run: the
+//     tracker starts programs by their full path, never through a shell.
+//
+// The compiled program must exist: run the build before this script.
+// Nothing is published.
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  copyFileSync,
+  cpSync,
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
-  statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { isMain } from "./is-main.mjs";
 import { isolateNpmEnv } from "./npm-env.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const OLD_BUN_VERSION = "1.3.13";
-const GOOD_BUN_VERSION = "1.3.14";
-const MISSING_MESSAGE =
-  "opum-tracker: Opum Tracker needs Bun 1.3.14 or newer, and Bun was not found. Install it from https://bun.sh, then run this command again.";
+const TASKS_VERSION = "1.0.1";
+const CONTEXT_VERSION = "1.0.1";
+const PROBE_ARGUMENT = 'a&b%c"d';
 
-function tooOldMessage(version) {
-  return `opum-tracker: Opum Tracker needs Bun 1.3.14 or newer; found ${version}. Update it with "bun upgrade", then run this command again.`;
+const startProgramPath = join(root, "dist", "data", "start-program.js");
+if (!existsSync(startProgramPath)) {
+  throw new Error(
+    `dist/data/start-program.js is missing; run the build before this script`,
+  );
 }
+const { planStart } = await import(pathToFileURL(startProgramPath).href);
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -73,8 +83,7 @@ function npmInvocation() {
     )
       return { command: process.execPath, prefix: [candidate] };
   }
-  if (process.platform !== "win32")
-    return { command: "npm", prefix: [] };
+  if (process.platform !== "win32") return { command: "npm", prefix: [] };
   throw new Error("could not locate npm-cli.js beside Node on Windows");
 }
 
@@ -87,308 +96,317 @@ function runNpm(args, options = {}) {
   });
 }
 
-function bunPlatformPackage() {
-  const osName = process.platform === "win32" ? "windows" : process.platform;
-  if (osName !== "linux" && osName !== "darwin" && osName !== "windows")
-    throw new Error(`no Bun npm package is known for ${process.platform}`);
-  const archName =
-    process.arch === "x64"
-      ? "x64"
-      : process.arch === "arm64"
-        ? "aarch64"
-        : null;
-  if (archName === null)
-    throw new Error(`no Bun npm package is known for ${process.arch}`);
-  return `@oven/bun-${osName}-${archName}`;
-}
-
-function findFile(directory, name) {
-  if (!existsSync(directory)) return null;
-  for (const entry of readdirSync(directory)) {
-    const path = join(directory, entry);
-    let stats;
-    try {
-      stats = statSync(path);
-    } catch {
-      continue;
-    }
-    if (stats.isDirectory()) {
-      const found = findFile(path, name);
-      if (found !== null) return found;
-    } else if (entry === name) {
-      return path;
-    }
+/** The environment the packed program starts in: no Bun anywhere. */
+function nodeOnlyEnvironment(home, extraPath) {
+  const nodeDir = dirname(process.execPath);
+  for (const name of ["bun", "bun.exe"]) {
+    if (existsSync(join(nodeDir, name)))
+      throw new Error(
+        `${join(nodeDir, name)} exists; the proof needs Node without Bun`,
+      );
   }
-  return null;
-}
-
-function installRealBun(version, work) {
-  const packageName = bunPlatformPackage();
-  const destination = join(
-    work,
-    `bun-${version}-${packageName.replace(/[^A-Za-z0-9]+/g, "-")}`,
-  );
-  mkdirSync(destination, { recursive: true });
-  runNpm([
-    "install",
-    "--prefix",
-    destination,
-    "--ignore-scripts",
-    "--no-save",
-    "--no-package-lock",
-    "--no-audit",
-    "--no-fund",
-    `${packageName}@${version}`,
-  ]);
-  const binaryName = process.platform === "win32" ? "bun.exe" : "bun";
-  const direct = join(
-    destination,
-    "node_modules",
-    ...packageName.split("/"),
-    "bin",
-    binaryName,
-  );
-  const binary = existsSync(direct)
-    ? direct
-    : findFile(join(destination, "node_modules"), binaryName);
-  if (binary === null)
-    throw new Error(
-      `could not find ${binaryName} in ${packageName}@${version}`,
-    );
-  if (process.platform !== "win32") {
-    if (!(statSync(binary).mode & 0o111)) chmodSync(binary, 0o755);
-  }
-  const checked = run(binary, ["--version"]);
-  if (checked.status !== 0 || checked.stdout.trim() !== version)
-    throw new Error(
-      `${packageName}@${version} reported ${JSON.stringify(checked.stdout.trim())} (exit ${checked.status}), expected ${JSON.stringify(version)}`,
-    );
-  return { binary, dir: dirname(binary) };
-}
-
-function createFakeOldBun(directory) {
-  mkdirSync(directory, { recursive: true });
-  const binary = join(directory, "bun");
-  writeFileSync(
-    binary,
-    `#!/bin/sh\nif [ "$1" = "--version" ]; then\n  printf '%s\\n' '${OLD_BUN_VERSION}'\n  exit 0\nfi\nexit 1\n`,
-  );
-  chmodSync(binary, 0o755);
-  const checked = run(binary, ["--version"]);
-  if (checked.status !== 0 || checked.stdout.trim() !== OLD_BUN_VERSION)
-    throw new Error(
-      `the fake old Bun reported ${JSON.stringify(checked.stdout.trim())}, expected ${JSON.stringify(OLD_BUN_VERSION)}`,
-    );
-  return { binary, dir: directory };
-}
-
-function createNodeOnlyDirectory(work) {
-  const directory = join(work, "node-bin");
-  mkdirSync(directory, { recursive: true });
-  const target = join(
-    directory,
-    process.platform === "win32" ? "node.exe" : "node",
-  );
-  try {
-    symlinkSync(process.execPath, target);
-  } catch {
-    try {
-      linkSync(process.execPath, target);
-    } catch {
-      copyFileSync(process.execPath, target);
-      if (process.platform !== "win32") chmodSync(target, 0o755);
-    }
-  }
-  return directory;
-}
-
-function stateEnvironment(home, pathEntries) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    const lowered = key.toLowerCase();
-    if (
-      lowered === "path" ||
-      lowered === "bun_install" ||
-      lowered === "home" ||
-      lowered === "userprofile"
-    )
-      delete env[key];
+    if (key.toLowerCase() === "path") delete env[key];
   }
-  env.PATH = pathEntries.join(delimiter);
+  env.PATH = [extraPath, nodeDir].filter((entry) => entry !== "").join(delimiter);
   env.HOME = home;
   if (process.platform === "win32") env.USERPROFILE = home;
   return env;
 }
 
-function powershellPath() {
-  const systemRoot =
-    process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows";
-  const candidate = join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
+/** Spawn the packed program, wait for its serving line, and return the URL. */
+function startPackedProgram(bin, args, env, cwd) {
+  const child = spawn(process.execPath, [bin, ...args], {
+    env,
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  return {
+    child,
+    url: new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `timed out waiting for the serving line; stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`,
+            ),
+          ),
+        30_000,
+      );
+      const onData = () => {
+        const match = /Serving (http:\/\/127\.0\.0\.1:\d+\/)/.exec(stdout);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      };
+      child.stdout.on("data", onData);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `the packed program exited before serving; stderr=${JSON.stringify(stderr)}`,
+          ),
+        );
+      });
+    }),
+    stderrOf: () => stderr,
+  };
+}
+
+/** Stop the served program and wait for it to be gone. */
+function stopPackedProgram(child) {
+  return new Promise((resolve, reject) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("the packed program did not stop after SIGTERM"));
+    }, 10_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill("SIGTERM");
+  });
+}
+
+function packAndInstall(work) {
+  const packDir = join(work, "pack");
+  mkdirSync(packDir);
+  const packed = runNpm([
+    "pack",
+    "--ignore-scripts",
+    "--json",
+    "--pack-destination",
+    packDir,
+  ]);
+  const parsed = JSON.parse(packed.stdout);
+  const entries = Array.isArray(parsed) ? parsed : Object.values(parsed ?? {});
+  const entry =
+    entries.find((candidate) => candidate?.name === "@opum-ai/tracker") ??
+    entries[0];
+  if (!entry?.filename) throw new Error("npm pack reported no tarball");
+  const tarball = join(packDir, entry.filename);
+
+  const prefix = join(work, "prefix");
+  mkdirSync(prefix, { recursive: true });
+  runNpm([
+    "install",
+    "-g",
+    "--prefix",
+    prefix,
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    tarball,
+  ]);
+  const manifest = JSON.parse(
+    readFileSync(
+      join(prefix, "node_modules", "@opum-ai", "tracker", "package.json"),
+      "utf8",
+    ),
   );
-  return existsSync(candidate) ? candidate : "powershell.exe";
+  const bin = join(
+    prefix,
+    "node_modules",
+    "@opum-ai",
+    "tracker",
+    manifest.bin["opum-tracker"].replace(/^\.\//, ""),
+  );
+  if (!existsSync(bin))
+    throw new Error(`npm installed no opum-tracker bin at ${bin}`);
+  return { tarball, prefix, bin, manifest };
 }
 
-function invokeInstalled(prefixBin, env, cwd, args = ["--version"]) {
-  const line = ["opum-tracker", ...args.map((arg) => (/^[\w-]+$/.test(arg) ? arg : `"${arg}"`))].join(" ");
-  if (process.platform === "win32") {
-    const shell = process.env.ComSpec || "cmd.exe";
-    return [
+function installPublishedCommands(work) {
+  const tools = join(work, "tools");
+  mkdirSync(tools, { recursive: true });
+  runNpm([
+    "install",
+    "--prefix",
+    tools,
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    `@opum-ai/tasks@${TASKS_VERSION}`,
+    `@opum-ai/context@${CONTEXT_VERSION}`,
+  ]);
+
+  const probe = join(work, "probe");
+  mkdirSync(join(probe, "bin"), { recursive: true });
+  writeFileSync(
+    join(probe, "package.json"),
+    `${JSON.stringify(
       {
-        label: "cmd",
-        result: run(shell, ["/d", "/s", "/c", `"${line}"`], {
-          env,
-          cwd,
-          windowsVerbatimArguments: true,
-        }),
+        name: "opum-tracker-start-probe",
+        version: "1.0.0",
+        bin: { "opum-tracker-start-probe": "./bin/probe.js" },
       },
-      {
-        label: "PowerShell",
-        result: run(
-          powershellPath(),
-          [
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            `& ${line}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
-          ],
-          { env, cwd },
-        ),
-      },
-    ];
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(
+    join(probe, "bin", "probe.js"),
+    `#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\n`,
+  );
+  runNpm(["install", "--prefix", tools, "--ignore-scripts", probe]);
+
+  const toolsBin = process.platform === "win32" ? tools : join(tools, "bin");
+  for (const name of [
+    "opum-tasks",
+    "opum-context",
+    "opum-tracker-start-probe",
+  ]) {
+    const candidate =
+      process.platform === "win32"
+        ? join(toolsBin, `${name}.cmd`)
+        : join(toolsBin, name);
+    if (!existsSync(candidate))
+      throw new Error(`npm installed no ${name} command at ${candidate}`);
   }
-  return [
-    {
-      label: "direct",
-      result: run(join(prefixBin, "opum-tracker"), args, {
-        env,
-        cwd,
-      }),
-    },
-  ];
+  return toolsBin;
 }
 
-function expectState(state, label, result, expected) {
-  const stdout = result.stdout ?? "";
-  const stderr = result.stderr ?? "";
-  if (result.status !== expected.status)
-    throw new Error(
-      `${state} (${label}): exit ${result.status}, expected ${expected.status}; stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`,
+function installFakeShells(work) {
+  const dir = join(work, "fake-shell");
+  mkdirSync(dir, { recursive: true });
+  const marker = join(work, "shell-ran.txt");
+  for (const name of ["cmd.exe", "cmd", "sh", "bash"]) {
+    const file = join(dir, name);
+    writeFileSync(
+      file,
+      `#!/bin/sh\nprintf '%s\\n' "ran $0" >> ${JSON.stringify(marker)}\nexit 1\n`,
     );
-  if (stdout.trim() !== expected.stdout)
-    throw new Error(
-      `${state} (${label}): stdout ${JSON.stringify(stdout.trim())}, expected ${JSON.stringify(expected.stdout)}`,
-    );
-  if (stderr.trim() !== expected.stderr)
-    throw new Error(
-      `${state} (${label}): stderr ${JSON.stringify(stderr.trim())}, expected ${JSON.stringify(expected.stderr)}`,
-    );
+    chmodSync(file, 0o755);
+  }
+  return { dir, marker };
 }
 
 export function main() {
-  const manifest = JSON.parse(
-    readFileSync(join(root, "package.json"), "utf8"),
-  );
-  const work = mkdtempSync(join(tmpdir(), "opum-tracker-start-file-"));
+  // The prefix folder's name carries a space on purpose (spec test 19).
+  const work = mkdtempSync(join(tmpdir(), "opum tracker start-file-"));
   try {
-    const packDir = join(work, "pack");
-    mkdirSync(packDir);
-    const packed = runNpm([
-      "pack",
-      "--ignore-scripts",
-      "--json",
-      "--pack-destination",
-      packDir,
-    ]);
-    const parsed = JSON.parse(packed.stdout);
-    const entries = Array.isArray(parsed) ? parsed : Object.values(parsed ?? {});
-    const entry =
-      entries.find((candidate) => candidate?.name === manifest.name) ??
-      entries[0];
-    if (!entry?.filename) throw new Error("npm pack reported no tarball");
-    const tarball = join(packDir, entry.filename);
-
-    const prefix = join(work, "prefix");
-    mkdirSync(prefix, { recursive: true });
-    runNpm([
-      "install",
-      "-g",
-      "--prefix",
-      prefix,
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      tarball,
-    ]);
-    const prefixBin = process.platform === "win32" ? prefix : join(prefix, "bin");
-    const installed =
-      process.platform === "win32"
-        ? join(prefixBin, "opum-tracker.cmd")
-        : join(prefixBin, "opum-tracker");
-    if (!existsSync(installed))
-      throw new Error(`npm installed no opum-tracker bin at ${installed}`);
-
-    const nodeDir = createNodeOnlyDirectory(work);
+    const { bin, manifest } = packAndInstall(work);
+    const project = join(work, "project");
+    cpSync(join(root, "test", "fixtures", "legacy"), project, {
+      recursive: true,
+    });
     const home = join(work, "home");
     mkdirSync(home);
-    const cwd = join(work, "cwd");
-    mkdirSync(cwd);
 
-    const withoutBun = stateEnvironment(home, [prefixBin, nodeDir]);
-    for (const attempt of invokeInstalled(prefixBin, withoutBun, cwd))
-      expectState("without Bun", attempt.label, attempt.result, {
-        status: 6,
-        stdout: "",
-        stderr: MISSING_MESSAGE,
+    // Spec test 18, first part: Node, no Bun on PATH, and the page.
+    const pageEnv = nodeOnlyEnvironment(home, "");
+    const version = run(
+      process.execPath,
+      [bin, "--version"],
+      { env: pageEnv, cwd: work },
+    );
+    if (version.status !== 0 || version.stdout.trim() !== manifest.version)
+      throw new Error(
+        `the packed program printed ${JSON.stringify(version.stdout.trim())} (exit ${version.status}), expected ${JSON.stringify(manifest.version)}`,
+      );
+    const wrongFolder = run(
+      process.execPath,
+      [bin, "--root", "no such folder"],
+      { env: pageEnv, cwd: work },
+    );
+    if (
+      wrongFolder.status !== 1 ||
+      wrongFolder.stderr !== "opum-tracker: no such folder is not a directory\n"
+    )
+      throw new Error(
+        `the packed program answered exit ${wrongFolder.status} with ${JSON.stringify(wrongFolder.stderr)} for a wrong folder, expected exit 1 and the exact one-liner`,
+      );
+    const served = startPackedProgram(
+      bin,
+      ["--root", project, "--port", "0"],
+      pageEnv,
+      work,
+    );
+    let page;
+    try {
+      const url = await served.url;
+      const response = await fetch(url, {
+        headers: { host: new URL(url).host },
       });
+      page = await response.text();
+      if (response.status !== 200)
+        throw new Error(`GET ${url} answered ${response.status}`);
+    } finally {
+      await stopPackedProgram(served.child);
+    }
+    if (!page.includes("OTRK-102"))
+      throw new Error("the packed program's page does not show the fixture task");
 
-    const oldBun =
-      process.platform === "win32"
-        ? installRealBun(OLD_BUN_VERSION, work)
-        : createFakeOldBun(join(work, "old-bun"));
-    const tooOld = stateEnvironment(home, [
-      prefixBin,
-      nodeDir,
-      oldBun.dir,
-    ]);
-    for (const attempt of invokeInstalled(prefixBin, tooOld, cwd))
-      expectState("too old Bun", attempt.label, attempt.result, {
-        status: 6,
-        stdout: "",
-        stderr: tooOldMessage(OLD_BUN_VERSION),
-      });
+    // Spec test 19: the published commands, found and started by the
+    // tracker's own start-program rule.
+    const toolsBin = installPublishedCommands(work);
+    const { dir: fakeShellDir, marker } = installFakeShells(work);
+    const startEnv = nodeOnlyEnvironment(home, [toolsBin, fakeShellDir].join(delimiter));
 
-    const goodBun = installRealBun(GOOD_BUN_VERSION, work);
-    const withBun = stateEnvironment(home, [
-      prefixBin,
-      nodeDir,
-      goodBun.dir,
-    ]);
-    for (const attempt of invokeInstalled(prefixBin, withBun, cwd))
-      expectState("Bun 1.3.14", attempt.label, attempt.result, {
-        status: 0,
-        stdout: manifest.version,
-        stderr: "",
-      });
-    // An argument with spaces arrives whole, and the program's own failure is kept.
-    for (const attempt of invokeInstalled(prefixBin, withBun, cwd, ["--root", "no such folder"]))
-      expectState("Bun 1.3.14, a wrong folder", attempt.label, attempt.result, {
-        status: 1,
-        stdout: "",
-        stderr: "opum-tracker: no such folder is not a directory",
-      });
+    const startOptions = { project, env: startEnv };
+    const tasks = planStart("opum-tasks", ["--version"], startOptions);
+    if (process.platform === "win32" && tasks.argv[0] !== process.execPath)
+      throw new Error(
+        `opum-tasks is started with ${tasks.argv[0]}, expected the tracker's own Node ${process.execPath}`,
+      );
+    const tasksResult = run(tasks.argv[0], tasks.argv.slice(1), {
+      env: tasks.env,
+      cwd: work,
+    });
+    if (tasksResult.status !== 0 || tasksResult.stdout.trim() !== TASKS_VERSION)
+      throw new Error(
+        `opum-tasks answered exit ${tasksResult.status} with ${JSON.stringify(tasksResult.stdout.trim())}, expected ${TASKS_VERSION}`,
+      );
 
-    const shells =
-      process.platform === "win32" ? "cmd and PowerShell" : "Node";
+    const context = planStart("opum-context", ["--version"], startOptions);
+    const contextResult = run(context.argv[0], context.argv.slice(1), {
+      env: context.env,
+      cwd: work,
+    });
+    if (contextResult.status !== 0 || contextResult.stdout.trim() !== CONTEXT_VERSION)
+      throw new Error(
+        `opum-context answered exit ${contextResult.status} with ${JSON.stringify(contextResult.stdout.trim())}, expected ${CONTEXT_VERSION}`,
+      );
+
+    const probe = planStart(
+      "opum-tracker-start-probe",
+      [PROBE_ARGUMENT],
+      startOptions,
+    );
+    const probeResult = run(probe.argv[0], probe.argv.slice(1), {
+      env: probe.env,
+      cwd: work,
+    });
+    if (
+      probeResult.status !== 0 ||
+      probeResult.stdout.trim() !== JSON.stringify([PROBE_ARGUMENT])
+    )
+      throw new Error(
+        `the probe received ${JSON.stringify(probeResult.stdout.trim())} (exit ${probeResult.status}), expected the argument with &, % and " whole`,
+      );
+    if (existsSync(marker))
+      throw new Error(
+        "a shell ran while programs were started; the tracker must start programs by their full path, never through a shell",
+      );
+
     process.stdout.write(
-      `start-file OK on ${process.platform}/${process.arch}: without Bun, ${OLD_BUN_VERSION}, and ${GOOD_BUN_VERSION} (${shells})\n`,
+      `start-file OK on ${process.platform}/${process.arch}: Node ${process.version}, page from the packed program, ${TASKS_VERSION} and ${CONTEXT_VERSION} found and started, the ${JSON.stringify(PROBE_ARGUMENT)} argument whole, no shell started\n`,
     );
     return 0;
   } finally {
@@ -396,4 +414,4 @@ export function main() {
   }
 }
 
-if (isMain(import.meta.url)) process.exitCode = main();
+if (isMain(import.meta.url)) process.exitCode = await main();

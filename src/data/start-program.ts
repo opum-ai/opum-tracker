@@ -1,0 +1,367 @@
+/**
+ * data/start-program.ts — one lookup and one start plan for every program the
+ * tracker starts.
+ *
+ * Built on `src/ports/process/start-program.ts` of opum-tasks at tag v1.0.1,
+ * commit 999fc882c6038be01270723f8015212bbb5cff34, and adapted to the tracker's
+ * own rule (ADR 0002 decision 5, design section 2a):
+ *
+ *   - only absolute PATH folders outside the project count, also when a link
+ *     leads into the project;
+ *   - a program is started by its full path, never through a shell;
+ *   - a Windows command file is only read, to find the Node program behind it;
+ *     without one, nothing is started;
+ *   - the Node that runs the program is the Node that runs the tracker, so the
+ *     project cannot influence which one is used;
+ *   - a program that is not a Node program is started by its full path; on
+ *     Windows only an `.exe`;
+ *   - the started program gets the same cleaned PATH and
+ *     `NoDefaultCurrentDirectoryInExePath=1`.
+ */
+
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, delimiter, dirname, join, posix, sep } from "node:path";
+
+/** The environment a lookup reads and a start receives. */
+export type StartEnvironment = Record<string, string | undefined>;
+
+/** How one program is started: the full argv and the environment. */
+export interface StartPlan {
+  readonly argv: readonly [string, ...string[]];
+  readonly env: StartEnvironment;
+}
+
+/** The tracker always knows its project; a start without one is refused. */
+export interface StartOptions {
+  /** The repository root: nothing inside it may decide what starts. */
+  readonly project: string;
+  readonly env?: StartEnvironment;
+  readonly platform?: NodeJS.Platform;
+  /** The Node that runs the tracker. Defaults to the running process's own. */
+  readonly node?: string;
+}
+
+/** Only these extensions may be a hit on Windows: an .exe, or a command file
+ * that is read for the Node program behind it. */
+const WINDOWS_EXTENSIONS = [".EXE", ".CMD", ".BAT"] as const;
+const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
+/** Yarn's global command file names a second command file; more steps than
+ * this are not followed. */
+const MAX_COMMAND_FILE_STEPS = 3;
+
+function readEnv(env: StartEnvironment, name: string): string | undefined {
+  const direct = env[name];
+  if (typeof direct === "string") return direct;
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === lower && typeof env[key] === "string")
+      return env[key];
+  }
+  return undefined;
+}
+
+/** PATH under any spelling; PATH itself decides when several spellings are present. */
+function pathValue(env: StartEnvironment): string | undefined {
+  for (const key of ["PATH", "Path", "path"]) {
+    const value = env[key];
+    if (typeof value === "string") return value;
+  }
+  return readEnv(env, "PATH");
+}
+
+/** True only for a drive-rooted path (`C:\...`) or a UNC path (`\\server\share...`). */
+function isStrictWindowsAbsolute(value: string): boolean {
+  return (
+    /^[A-Za-z]:[\\/]/.test(value) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(value)
+  );
+}
+
+function isAbsoluteFolder(entry: string, windows: boolean): boolean {
+  if (windows) {
+    if (isStrictWindowsAbsolute(entry)) return true;
+    return process.platform !== "win32" && posix.isAbsolute(entry);
+  }
+  return posix.isAbsolute(entry);
+}
+
+function stripQuotes(entry: string): string {
+  return entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"')
+    ? entry.slice(1, -1)
+    : entry;
+}
+
+/** The same path under both spellings, so Windows compares case-insensitively. */
+function comparable(path: string, windows: boolean): string {
+  return windows ? path.toLowerCase() : path;
+}
+
+/** The project's real path, so a link that leads into it still counts as it. */
+function realProjectPath(options: StartOptions): string {
+  return realpathSync(options.project);
+}
+
+/** False when the folder is the project or inside it, also through a link. */
+function outsideProject(folder: string, options: StartOptions): boolean {
+  let realFolder: string;
+  let realProject: string;
+  try {
+    realFolder = realpathSync(folder);
+    realProject = realProjectPath(options);
+  } catch {
+    // A folder that cannot be resolved cannot be proven outside the project.
+    return false;
+  }
+  const windows = (options.platform ?? process.platform) === "win32";
+  const base = comparable(realProject, windows);
+  const candidate = comparable(realFolder, windows);
+  // The real paths follow the host's separator; the host's `sep` splits them.
+  return candidate !== base && !candidate.startsWith(`${base}${sep}`);
+}
+
+/** The PATH folders that may count: absolute, outside the project. */
+function allowedPathDirectories(
+  env: StartEnvironment,
+  options: StartOptions,
+): readonly string[] {
+  const raw = pathValue(env);
+  if (raw === undefined) return [];
+  const windows = (options.platform ?? process.platform) === "win32";
+  const separator = windows ? ";" : delimiter;
+  const directories: string[] = [];
+  for (const part of raw.split(separator)) {
+    const entry = windows ? stripQuotes(part) : part;
+    if (entry === "" || entry === ".") continue;
+    if (!isAbsoluteFolder(entry, windows)) continue;
+    if (!outsideProject(entry, options)) continue;
+    directories.push(entry);
+  }
+  return directories;
+}
+
+/** The child environment: the given one, with the same cleaned PATH. */
+function startEnvironment(
+  env: StartEnvironment,
+  options: StartOptions,
+): StartEnvironment {
+  const startEnv: StartEnvironment = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() !== "nodefaultcurrentdirectoryinexepath")
+      startEnv[key] = value;
+  }
+  startEnv.NoDefaultCurrentDirectoryInExePath = "1";
+  const windows = (options.platform ?? process.platform) === "win32";
+  const separator = windows ? ";" : delimiter;
+  const kept = allowedPathDirectories(env, options);
+  const name = Object.keys(env).find((key) => key.toLowerCase() === "path");
+  if (name !== undefined) startEnv[name] = kept.join(separator);
+  return startEnv;
+}
+
+/** PATHEXT in order, narrowed to the extensions the tracker may start. */
+function windowsExtensions(env: StartEnvironment): readonly string[] {
+  const raw = readEnv(env, "PATHEXT");
+  const listed = (raw ?? DEFAULT_PATHEXT)
+    .split(";")
+    .map((extension) => extension.toUpperCase());
+  const narrowed = WINDOWS_EXTENSIONS.filter((extension) =>
+    listed.includes(extension),
+  );
+  return narrowed.length > 0 ? narrowed : WINDOWS_EXTENSIONS;
+}
+
+function matchingExtension(
+  name: string,
+  extensions: readonly string[],
+): string | undefined {
+  const upper = name.toUpperCase();
+  return extensions.find((extension) =>
+    upper.endsWith(extension.toUpperCase()),
+  );
+}
+
+function suffixesFor(name: string, env: StartEnvironment): readonly string[] {
+  const extensions = windowsExtensions(env);
+  return matchingExtension(name, extensions) === undefined
+    ? extensions
+    : ["", ...extensions];
+}
+
+function isLinkOrFile(path: string): boolean {
+  try {
+    return !lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isExecutableFile(candidate: string, windows: boolean): boolean {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+    if (!windows) accessSync(candidate, constants.X_OK);
+    return true;
+  } catch (error) {
+    // A program from the Windows store is a link that stat cannot follow, yet it starts.
+    return (
+      windows &&
+      (error as NodeJS.ErrnoException).code !== "ENOENT" &&
+      isLinkOrFile(candidate)
+    );
+  }
+}
+
+/**
+ * Find a program on PATH and return its full path, or null. Only absolute
+ * PATH folders outside the project are read, so the current folder counts
+ * only when it stands on PATH as an absolute path outside the project. On
+ * Windows the PATHEXT extensions narrowed to .exe, .cmd and .bat are tried in
+ * order, and a name without an extension is never a hit.
+ */
+export function findProgram(
+  name: string,
+  options: StartOptions,
+): string | null {
+  const windows = (options.platform ?? process.platform) === "win32";
+  const env = options.env ?? process.env;
+  const suffixes = windows ? suffixesFor(name, env) : [""];
+  for (const directory of allowedPathDirectories(env, options)) {
+    for (const suffix of suffixes) {
+      const candidate = join(directory, name + suffix);
+      if (isExecutableFile(candidate, windows)) return candidate;
+    }
+  }
+  return null;
+}
+
+function executableNotFound(command: string): NodeJS.ErrnoException {
+  const error = new Error(
+    `Executable not found in $PATH: ${JSON.stringify(command)}`,
+  ) as NodeJS.ErrnoException;
+  error.code = "ENOENT";
+  return error;
+}
+
+const START_REFUSED = "START_REFUSED";
+
+function startRefused(message: string): NodeJS.ErrnoException {
+  const error = new Error(message) as NodeJS.ErrnoException;
+  error.code = START_REFUSED;
+  return error;
+}
+
+/** The sentence of a start that planStart refused, which says what to do; null
+ * for any other error. */
+export function startRefusal(error: unknown): string | null {
+  return error instanceof Error &&
+    (error as NodeJS.ErrnoException).code === START_REFUSED
+    ? error.message
+    : null;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The quoted file that `body` starts with all its arguments, relative to the
+ * command file's folder. */
+function namedFile(body: string, extension: string): string | null {
+  const match = new RegExp(
+    `"%(?:~dp0|dp0%)\\\\?([^"\\r\\n%]*${extension})"[ \\t]+%\\*`,
+    "i",
+  ).exec(body);
+  return match?.[1] ?? null;
+}
+
+const NODE_ENTRY = '(?:\\.(?:c?js|mjs)|(?:^|\\\\)[^"\\r\\n%\\\\.]+)';
+
+/** The Node program that a command file starts, and the command file that names it. */
+interface NodeEntry {
+  readonly entry: string;
+  readonly commandFile: string;
+}
+
+/**
+ * Read which Node program a command file starts. npm, pnpm and yarn name it
+ * relative to the command file's own folder, and it is resolved from there,
+ * never from the current folder. Null when the file names none or the named
+ * file does not exist.
+ */
+function resolveNodeEntry(commandPath: string): NodeEntry | null {
+  let commandFile = commandPath;
+  for (let step = 0; step < MAX_COMMAND_FILE_STEPS; step += 1) {
+    const folder = dirname(commandFile);
+    let body: string;
+    try {
+      body = readFileSync(commandFile, "utf8");
+    } catch {
+      return null;
+    }
+    if (/\bnode(?:\.exe)?\b/i.test(body)) {
+      const named = namedFile(body, NODE_ENTRY);
+      if (named !== null) {
+        const entry = join(folder, ...named.split("\\"));
+        return isFile(entry) ? { entry, commandFile } : null;
+      }
+    }
+    const next = namedFile(body, "\\.(?:cmd|bat)");
+    if (next === null) return null;
+    commandFile = join(folder, ...next.split("\\"));
+  }
+  return null;
+}
+
+/**
+ * Plan one start: the program is found on PATH by {@link findProgram} and
+ * started by its full path, never through a shell. A command that is a path
+ * is refused; the tracker starts only programs found on PATH. A missing
+ * program throws an Error with code `ENOENT`; a command file without a Node
+ * program behind it throws an Error with code `START_REFUSED` and nothing is
+ * started. The returned env is the given environment (or the process's own)
+ * with `NoDefaultCurrentDirectoryInExePath=1` added and the same cleaned
+ * PATH the lookup used.
+ */
+export function planStart(
+  command: string,
+  args: readonly string[],
+  options: StartOptions,
+): StartPlan {
+  const platform = options.platform ?? process.platform;
+  const windows = platform === "win32";
+  const env = options.env ?? process.env;
+  if (command.includes("/") || command.includes("\\")) {
+    throw startRefused(
+      `cannot start ${JSON.stringify(command)}: the tracker starts a program only by its name on PATH, never by a path. Nothing was started.`,
+    );
+  }
+  const found = findProgram(command, options);
+  if (found === null) throw executableNotFound(command);
+  if (windows && /\.(?:cmd|bat)$/i.test(found)) {
+    const named = resolveNodeEntry(found);
+    if (named === null) {
+      throw startRefused(
+        `cannot start ${found}: it names no Node program, and the tracker never runs a command file through a shell. Nothing was started. Install ${basename(found).replace(/\.(?:cmd|bat)$/i, "")} with npm, or put its .exe on PATH.`,
+      );
+    }
+    const node = options.node ?? process.execPath;
+    return {
+      argv: [node, named.entry, ...args],
+      env: startEnvironment(env, options),
+    };
+  }
+  if (windows && !/\.exe$/i.test(found)) {
+    throw startRefused(
+      `cannot start ${found}: on Windows the tracker starts only a Node program or an .exe. Nothing was started.`,
+    );
+  }
+  return { argv: [found, ...args], env: startEnvironment(env, options) };
+}

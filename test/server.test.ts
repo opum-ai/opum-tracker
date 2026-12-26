@@ -160,7 +160,7 @@ test("every non-GET method is 404: there is no write path", () => {
 });
 
 test("startServer binds 127.0.0.1 on a real port (AC11)", async () => {
-  const server = startServer({
+  const server = await startServer({
     loaded: loaded([]),
     repository: "opum-tracker",
     release: noRelease,

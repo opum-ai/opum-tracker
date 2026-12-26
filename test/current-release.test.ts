@@ -1,13 +1,15 @@
 import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 import {
-  findGit,
   gitEnvironment,
   readCurrentRelease,
 } from "../src/application/current-release.ts";
+import { findProgram } from "../src/data/start-program.ts";
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -56,15 +58,12 @@ function git(
   args: readonly string[],
   env: Record<string, string> = {},
 ): void {
-  const result = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const result = spawnSync("git", ["-C", dir, ...args], {
+    encoding: "utf8",
     env: cleanEnvironment(env),
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `git ${args.join(" ")} failed: ${result.stderr.toString()}`,
-    );
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
   }
 }
 
@@ -98,18 +97,14 @@ test("no tag is the valid empty state", async () => {
 });
 
 function revParse(dir: string, ref: string): string {
-  const result = Bun.spawnSync(
-    ["git", "-C", dir, "rev-parse", "--short", ref],
-    {
-      env: cleanEnvironment(),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  if (result.exitCode !== 0) {
+  const result = spawnSync("git", ["-C", dir, "rev-parse", "--short", ref], {
+    encoding: "utf8",
+    env: cleanEnvironment(),
+  });
+  if (result.status !== 0) {
     throw new Error(`git rev-parse ${ref} failed`);
   }
-  return result.stdout.toString().trim();
+  return result.stdout.trim();
 }
 
 test("the child environment strips config and index redirection (B1/B2)", () => {
@@ -283,27 +278,15 @@ test("a subdirectory of a repository does not read its parent's tags (N2)", asyn
   expect(warnings[0]).toContain("not the root of its git repository");
 });
 
-test("git is started by its full path: only absolute folders of PATH count", async () => {
-  const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
-  roots.push(root);
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  for (const dir of [root, bin]) {
-    await writeFile(join(dir, "git"), "#!/bin/sh\n");
-    await chmod(join(dir, "git"), 0o755);
+/** The real git's directory on this PATH, for the next test's positive control. */
+function realGitDirectory(): string {
+  for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+    if (entry === "" || !isAbsolute(entry)) continue;
+    const candidate = join(entry, "git");
+    if (existsSync(candidate) && statSync(candidate).isFile()) return entry;
   }
-  const before = process.cwd();
-  process.chdir(root);
-  try {
-    expect(findGit({ PATH: "" }, "linux")).toBeNull();
-    expect(findGit({ PATH: ":.:bin" }, "linux")).toBeNull();
-    expect(findGit({ PATH: `.::bin:${bin}` }, "linux")).toBe(join(bin, "git"));
-  } finally {
-    process.chdir(before);
-  }
-  await chmod(join(bin, "git"), 0o644);
-  expect(findGit({ PATH: bin }, "linux")).toBeNull();
-});
+  throw new Error("the release tests need a real git on PATH");
+}
 
 test("the release is read with the git of PATH, never with one in the current folder", async () => {
   const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
@@ -311,7 +294,7 @@ test("the release is read with the git of PATH, never with one in the current fo
   git(root, ["init", "-q"]);
   await writeFile(join(root, "git"), "#!/bin/sh\ntouch started\n");
   await chmod(join(root, "git"), 0o755);
-  const folder = dirname(findGit() ?? "");
+  const folder = realGitDirectory();
   const before = { cwd: process.cwd(), path: process.env.PATH };
   const warnings: string[] = [];
   const warn = (line: string) => warnings.push(line);
@@ -320,7 +303,7 @@ test("the release is read with the git of PATH, never with one in the current fo
     process.env.PATH = `.::${folder}`;
     expect((await readCurrentRelease(root, { warn })).tag).toBeNull();
     expect(warnings).toEqual([]);
-    expect(await Bun.file(join(root, "started")).exists()).toBe(false);
+    expect(existsSync(join(root, "started"))).toBe(false);
     process.env.PATH = ".";
     expect((await readCurrentRelease(root, { warn })).tag).toBeNull();
     expect(warnings).toEqual([
@@ -330,24 +313,6 @@ test("the release is read with the git of PATH, never with one in the current fo
     process.chdir(before.cwd);
     process.env.PATH = before.path;
   }
-});
-
-test("on Windows the lookup reads any spelling of PATH, follows PATHEXT and takes no command file", async () => {
-  const root = await mkdtemp(join(tmpdir(), "otrk-find-git-"));
-  roots.push(root);
-  const first = join(root, "first");
-  const second = join(root, "second");
-  await mkdir(first);
-  await mkdir(second);
-  await writeFile(join(first, "git.cmd"), "");
-  await writeFile(join(second, "git.EXE"), "");
-  await writeFile(join(second, "git.COM"), "");
-  const Path = `.;;first;"${first}";"${second}"`;
-  expect(findGit({ Path, PATHEXT: ".CMD;.EXE;.COM" }, "win32")).toBe(
-    join(second, "git.EXE"),
-  );
-  expect(findGit({ path: Path }, "win32")).toBe(join(second, "git.COM"));
-  expect(findGit({ Path: first }, "win32")).toBeNull();
 });
 
 test("git's environment switches off the lookup in the current folder, under one spelling", () => {
@@ -363,19 +328,41 @@ test("git's environment switches off the lookup in the current folder, under one
   });
 });
 
-test("current-release.ts is the only file in src that starts a program", async () => {
-  const starts =
-    /\bBun\s*\.\s*(?:spawnSync|spawn|which|\$)|child_process|from "bun"|=\s*Bun\s*[;,)]/g;
-  const src = join(import.meta.dir, "..", "src");
+function sourceFiles(directory: string): readonly string[] {
   const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else found.push(path);
+    }
+  };
+  walk(directory);
+  return found;
+}
+
+test("only current-release.ts spawns a program, and only data/start-program.ts plans one", () => {
+  const starts =
+    /\b(?:spawnSync|spawn|execFile|execSync|fork)\s*\(|from "node:child_process"/g;
+  const plans = /export function (?:planStart|findProgram)/g;
+  const src = join(import.meta.dir, "..", "src");
+  const spawning: string[] = [];
+  const planning: string[] = [];
   let read = 0;
-  for await (const file of new Bun.Glob("**/*.ts").scan(src)) {
+  for (const file of sourceFiles(src)) {
     read += 1;
-    for (const match of (await Bun.file(join(src, file)).text()).matchAll(
-      starts,
-    ))
-      found.push(`${file.replaceAll("\\", "/")}: ${match[0]}`);
+    const label = file.replaceAll("\\", "/").slice(src.length + 1);
+    const text = readFileSync(file, "utf8");
+    if (text.match(starts) !== null) spawning.push(label);
+    if (text.match(plans) !== null) planning.push(label);
   }
   expect(read).toBeGreaterThan(5);
-  expect(found).toEqual(["application/current-release.ts: Bun.spawnSync"]);
+  expect([...new Set(spawning)]).toEqual(["application/current-release.ts"]);
+  expect([...new Set(planning)]).toEqual(["data/start-program.ts"]);
+});
+
+test("git is found by the tracker's start rule: PATH folders only, outside the project", () => {
+  expect(findProgram("git", { project: process.cwd() })).toBe(
+    join(realGitDirectory(), "git"),
+  );
 });

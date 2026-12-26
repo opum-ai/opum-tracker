@@ -61,7 +61,6 @@ import {
 } from "../scripts/release-plan.mjs";
 import {
   ALLOWED_DEPENDENCIES,
-  assertBunRuntime,
   assertPackedTree,
   declaredDependencies,
   filesUnder,
@@ -277,7 +276,6 @@ test("EXPECTED_FILES is the exact packed set of the repository's shipped sources
       else files.push(path.slice(root.length + 1));
     }
   };
-  walk(join(root, "bin"));
   walk(join(root, "src"));
   expect([...EXPECTED_FILES].sort()).toEqual(files.sort());
   expect(() => assertFileList([...EXPECTED_FILES])).not.toThrow();
@@ -903,7 +901,6 @@ test("assert-npm-stage proves the npm stage command by presence", () => {
 });
 
 test("smoke-packed scans the packed tree's imports, hashbang and declared dependencies", () => {
-  expect(() => assertBunRuntime()).not.toThrow();
   expect(
     importSpecifiersOf(
       'import { z } from "zod";\nimport x from "./x.ts";\nexport * from "node:fs";',
@@ -966,8 +963,7 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
 
   const dir = tempDir("tracker-pack-");
   try {
-    mkdirSync(join(dir, "bin"), { recursive: true });
-    mkdirSync(join(dir, "src"), { recursive: true });
+    mkdirSync(join(dir, "src", "bin"), { recursive: true });
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({
@@ -977,19 +973,14 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
       }),
     );
     writeFileSync(
-      join(dir, "bin", "opum-tracker.ts"),
-      '#!/usr/bin/env bun\nimport { z } from "zod";\n',
+      join(dir, "src", "bin", "opum-tracker.ts"),
+      '#!/usr/bin/env node\nimport { z } from "zod";\n',
     );
-    writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nconst { spawn } = require("node:child_process");\n',
-    );
-    writeFileSync(join(dir, "bin", "empty-bunfig.toml"), "");
     writeFileSync(
       join(dir, "src", "a.ts"),
       'import { z } from "zod";\nexport const x = 1;\n',
     );
-    expect(scanPackedTree(dir)).toBe(3);
+    expect(scanPackedTree(dir)).toBe(2);
 
     writeFileSync(join(dir, "src", "a.ts"), 'import "left-pad";\n');
     expect(() => scanPackedTree(dir)).toThrow();
@@ -1004,12 +995,12 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
     );
     expect(() => scanPackedTree(dir)).toThrow();
     writeFileSync(join(dir, "src", "a.ts"), "require('zod');\n");
-    expect(() => scanPackedTree(dir)).toThrow(/only in bin\/opum-tracker\.cjs/);
+    expect(() => scanPackedTree(dir)).toThrow(/nowhere in the shipped sources/);
     writeFileSync(
       join(dir, "src", "a.ts"),
       '// about from "left-pad"\nimport { z } from "zod";\n',
     );
-    expect(scanPackedTree(dir)).toBe(3);
+    expect(scanPackedTree(dir)).toBe(2);
     for (const field of [
       "optionalDependencies",
       "peerDependencies",
@@ -1058,33 +1049,15 @@ test("smoke-packed scans the packed tree's imports, hashbang and declared depend
     );
 
     writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nrequire("node:fs");\nrequire("zod");\n',
+      join(dir, "src", "bin", "opum-tracker.ts"),
+      "#!/usr/bin/env bun\nexport {};\n",
     );
-    expect(() => scanPackedTree(dir)).toThrow(/only node: builtins/);
-    writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nrequire("./a");\n',
-    );
-    expect(() => scanPackedTree(dir)).toThrow(/only node: builtins/);
-    writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nconst name = "node:fs";\nrequire(name);\n',
-    );
-    expect(() => scanPackedTree(dir)).toThrow(/non-literal require/);
-    writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nconst fs = require("node:fs");\n',
-    );
-    expect(scanPackedTree(dir)).toBe(3);
-    writeFileSync(join(dir, "bin", "opum-tracker.cjs"), "#!/usr/bin/env bun\n");
-    expect(() => scanPackedTree(dir)).toThrow(/opum-tracker\.cjs/);
-    writeFileSync(
-      join(dir, "bin", "opum-tracker.cjs"),
-      '#!/usr/bin/env node\nconst fs = require("node:fs");\n',
-    );
-    writeFileSync(join(dir, "bin", "opum-tracker.ts"), "#!/usr/bin/env node\n");
     expect(() => scanPackedTree(dir)).toThrow(/opum-tracker\.ts/);
+    writeFileSync(
+      join(dir, "src", "bin", "opum-tracker.ts"),
+      '#!/usr/bin/env node\nimport { z } from "zod";\n',
+    );
+    expect(scanPackedTree(dir)).toBe(2);
     expect(ALLOWED_DEPENDENCIES).toEqual(["zod"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1137,15 +1110,8 @@ test("assertPackedTree accepts the exact tracker package tree", () => {
             dependencies: { zod: "4.4.3" },
           }),
         );
-      } else if (path === "bin/opum-tracker.ts") {
-        writeFileSync(join(pkg, path), "#!/usr/bin/env bun\nexport {};\n");
-      } else if (path === "bin/opum-tracker.cjs") {
-        writeFileSync(
-          join(pkg, path),
-          '#!/usr/bin/env node\nconst fs = require("node:fs");\n',
-        );
-      } else if (path === "bin/empty-bunfig.toml") {
-        writeFileSync(join(pkg, path), "");
+      } else if (path === "src/bin/opum-tracker.ts") {
+        writeFileSync(join(pkg, path), "#!/usr/bin/env node\nexport {};\n");
       } else {
         writeFileSync(join(pkg, path), "export {};\n");
       }
@@ -1171,13 +1137,6 @@ test("every import in the repository's shipped tracker sources is allowed", () =
     ))
       expect(isAllowedSpecifier(specifier, file, root, deps)).toBe(true);
   }
-  const nodeStart = readFileSync(join(root, "bin", "opum-tracker.cjs"), "utf8");
-  const nodeSpecifiers = importSpecifiersOf(nodeStart, "bin/opum-tracker.cjs", {
-    allowLiteralRequire: true,
-  });
-  expect(nodeSpecifiers.length).toBeGreaterThan(0);
-  for (const specifier of nodeSpecifiers)
-    expect(specifier.startsWith("node:")).toBe(true);
 });
 
 test("verifyPackedTarball binds the strict reader to the extracted tree's files and sizes", () => {
@@ -1207,7 +1166,7 @@ test("verifyPackedTarball binds the strict reader to the extracted tree's files 
   }
 });
 
-test("verifyPackedBin runs the packed start file under Node with Bun on PATH and checks its version", () => {
+test("verifyPackedBin runs the packed entry file under Node and checks its version", () => {
   const work = tempDir("tracker-bin-");
   try {
     const pkg = join(work, "package");
