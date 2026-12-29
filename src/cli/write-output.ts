@@ -109,6 +109,8 @@ export async function writeOutput(
         await pause(RETRY_PAUSE_MS);
         continue;
       }
+      // Windows: a pipe can come this way, and only a pipe or socket says it.
+      if (code === "EPIPE") return "reader-gone";
       throw new OutputError(
         error instanceof Error ? error.message : String(error),
       );

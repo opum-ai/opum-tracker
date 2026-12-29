@@ -142,6 +142,14 @@ test("EAGAIN from writeSync is tried again, and every byte lands", async () => {
   expect(Buffer.concat(delivered).toString("utf8")).toBe("abcdefghij");
 });
 
+// Windows can send a pipe the counted way; the reader there is just as gone.
+test("EPIPE from writeSync is reader-gone", async () => {
+  const target = countedTarget(() => {
+    throw errno("EPIPE", "EPIPE: broken pipe, write");
+  });
+  expect(await writeOutput("abc", target)).toBe("reader-gone");
+});
+
 test.skipIf(process.platform === "win32")(
   "a pipe reader that stops reading is reader-gone; another stream error fails",
   async () => {

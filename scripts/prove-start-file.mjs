@@ -265,6 +265,9 @@ function installPublishedCommands(work) {
     "--ignore-scripts",
     "--no-audit",
     "--no-fund",
+    // Without it npm saves a caret range, and the next install in this folder
+    // may move on to a newer release.
+    "--save-exact",
     `@opum-ai/tasks@${TASKS_VERSION}`,
     `@opum-ai/context@${CONTEXT_VERSION}`,
   ]);
