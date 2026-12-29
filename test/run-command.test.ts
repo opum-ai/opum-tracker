@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { COMMANDS } from "../src/data/commands.ts";
@@ -274,6 +274,26 @@ test("a command that runs too long is ended: the polite signal, the grace, the f
   expect(children[0]?.kills).toEqual(["SIGTERM"]);
   await clock.advance(2_000);
   expect(children[0]?.kills).toEqual(["SIGTERM", "SIGKILL"]);
+  // The forced signal takes a moment on Windows: no answer before the end.
+  let answered = false;
+  void asked.then(() => {
+    answered = true;
+  });
+  await clock.advance(100);
+  expect(answered).toBe(false);
+  children[0]?.exit(null, "SIGKILL");
+  await clock.advance(100);
+  await expect(asked).resolves.toEqual({ kind: "timed-out" });
+});
+
+test("a command that even the forced signal does not end is answered all the same", async () => {
+  const { plans, children, clock, runner } = newFakeRunner(scene());
+  const asked = runner.ask(COMMANDS.taskList(["id"]));
+  await started(plans, 1);
+  await clock.advance(400);
+  await clock.advance(2_000);
+  expect(children[0]?.kills).toEqual(["SIGTERM", "SIGKILL"]);
+  await clock.advance(10_000);
   await expect(asked).resolves.toEqual({ kind: "timed-out" });
 });
 
@@ -463,25 +483,21 @@ test("opum-tasks is tried before quest, opum-context before lore", async () => {
   void runner.ask(COMMANDS.contextExport());
   void runner.ask(COMMANDS.tagList());
   await started(plans, 3);
-  // Each kind is looked up for itself, so they start in any order.
+  // Each kind is looked up for itself, so they start in any order. On Windows
+  // Node is given the file behind the command file (design 2a).
+  const suffix = process.platform === "win32" ? ".js" : "";
+  const runs = (plan: StartPlan, name: string) =>
+    basename(plan.argv[1] ?? "") === `${name}${suffix}`;
   const order = (plan: StartPlan) =>
-    ["quest", "lore", "git"].findIndex((name) => plan.argv[1]?.endsWith(name));
+    ["quest", "lore", "git"].findIndex((name) => runs(plan, name));
   plans.sort((a, b) => order(a) - order(b));
-  expect(plans.map((plan) => plan.argv[1]?.endsWith("quest"))).toEqual([
+  expect(plans.map((plan) => runs(plan, "quest"))).toEqual([
     true,
     false,
     false,
   ]);
-  expect(plans.map((plan) => plan.argv[1]?.endsWith("lore"))).toEqual([
-    false,
-    true,
-    false,
-  ]);
-  expect(plans.map((plan) => plan.argv[1]?.endsWith("git"))).toEqual([
-    false,
-    false,
-    true,
-  ]);
+  expect(plans.map((plan) => runs(plan, "lore"))).toEqual([false, true, false]);
+  expect(plans.map((plan) => runs(plan, "git"))).toEqual([false, false, true]);
   for (const child of children) child?.exit(0, null);
 });
 

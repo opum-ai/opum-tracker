@@ -103,6 +103,11 @@ export type StartCommand = (plan: StartPlan, cwd: string) => StartedCommand;
 /** The grace between the polite signal and the forced one. */
 const GRACE_MS = 1000;
 
+/** How long the answer waits for the command to be gone after the forced
+ * signal: Windows ends it through `taskkill`, which takes a moment. A process
+ * that still cannot be ended then holds the answer no longer. */
+const FORCED_MS = 5000;
+
 /** How often a group is looked at once its first process has ended. */
 const WATCH_MS = 50;
 
@@ -661,6 +666,11 @@ class CommandRunner implements Runner {
         await pause(step, closed ? [] : [over]);
       }
       if (!closed || child.groupAlive()) child.killGroup("SIGKILL");
+      // Not for `closed`: something out of reach may hold the output open.
+      const forcedEnd = clock.now() + FORCED_MS;
+      while (clock.now() < forcedEnd && child.groupAlive()) {
+        await pause(Math.min(forcedEnd, clock.now() + WATCH_MS), []);
+      }
       this.#settle(entry, { kind: "timed-out" });
     }
     child.release();
